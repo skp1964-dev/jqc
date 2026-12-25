@@ -1,4 +1,4 @@
-//! jq-jsonc: A Rust port of jq's JSON parser with JSONC (JSON + Comments) support.
+//! jqc: A Rust port of jq's JSON parser with JSONC (JSON + Comments) support.
 //!
 //! This implementation faithfully ports jq's `jv_parse.c` scanner/parser state machine
 //! to Rust, producing byte-identical output for pure JSON inputs. JSONC documents with
@@ -14,25 +14,25 @@ use std::process;
 // This must match `jq -h` output byte-for-byte. Tabs and spacing are significant.
 
 const JQ_HELP: &str = concat!(
-    "jq - commandline JSON processor [version 1.8.1]\n",
+    "jqc - commandline JSON processor [version 1.8.1]\n",
     "\n",
-    "Usage:\tjq [options] <jq filter> [file...]\n",
-    "\tjq [options] --args <jq filter> [strings...]\n",
-    "\tjq [options] --jsonargs <jq filter> [JSON_TEXTS...]\n",
+    "Usage:\tjqc [options] <jq filter> [file...]\n",
+    "\tjqc [options] --args <jq filter> [strings...]\n",
+    "\tjqc [options] --jsonargs <jq filter> [JSON_TEXTS...]\n",
     "\n",
-    "jq is a tool for processing JSON inputs, applying the given filter to\n",
+    "jqc is a tool for processing JSON inputs, applying the given filter to\n",
     "its JSON text inputs and producing the filter's results as JSON on\n",
     "standard output.\n",
     "\n",
     "The simplest filter is ., which copies jq's input to its output\n",
     "unmodified except for formatting. For more advanced filters see\n",
-    "the jq(1) manpage (\n",
-    "man jq \n",
+    "the jqc(1) manpage (",
+    "\"man jq\"",
     ") and/or https://jqlang.org/.\n",
     "\n",
     "Example:\n",
     "\n",
-    "\t$ echo '{\"foo\": 0}' | jq .\n",
+    "\t$ echo '{\"foo\": 0}' | jqc .\n",
     "\t{\n",
     "\t  \"foo\": 0\n",
     "\t}\n",
@@ -72,7 +72,7 @@ const JQ_HELP: &str = concat!(
     "                            JSON values;\n",
     "  -e, --exit-status         set exit status code based on the output;\n",
     "  -V, --version             show the version;\n",
-    "  --build-configuration     show jq's build configuration;\n",
+    "  --build-configuration     show jqc's build configuration;\n",
     "  -h, --help                show the help;\n",
     "  --                        terminates argument processing;\n",
     "\n",
@@ -80,53 +80,6 @@ const JQ_HELP: &str = concat!(
     "positional arguments are available as $ARGS.positional[].\n",
 );
 
-const JQ_HELP_SHORT: &str = concat!(
-    "jq - commandline JSON processor [version 1.8.1]
-",
-    "
-",
-    "Usage:	jq [options] <jq filter> [file...]
-",
-    "	jq [options] --args <jq filter> [strings...]
-",
-    "	jq [options] --jsonargs <jq filter> [JSON_TEXTS...]
-",
-    "
-",
-    "jq is a tool for processing JSON inputs, applying the given filter to
-",
-    "its JSON text inputs and producing the filter's results as JSON on
-",
-    "standard output.
-",
-    "
-",
-    "The simplest filter is ., which copies jq's input to its output
-",
-    "unmodified except for formatting. For more advanced filters see
-",
-    "the jq(1) manpage (\n",
-    "man jq \n",
-    ") and/or https://jqlang.org/.\n",
-    "
-",
-    "Example:
-",
-    "
-",
-    "	$ echo '{"foo": 0}' | jq .
-",
-    "	{
-",
-    "	  "foo": 0
-",
-    "	}
-",
-    "
-",
-    "For listing the command options, use jq --help.
-",
-);
 
 
 const JQ_OK: i32 = 0;
@@ -971,13 +924,13 @@ fn run(args: &[String]) -> i32 {
     }
 
     if opts.version {
-        println!("jq-jsonc 0.1.0");
+        println!("jqc 0.1.0");
         return JQ_OK;
     }
 
     // Match jq's behavior: no filter provided → show short help
     if opts.filter.is_none() && !opts.null_input && opts.files.is_empty() {
-        print!("{}", JQ_HELP_SHORT);
+        print!("{}", JQ_HELP);
         return JQ_OK;
     }
 
@@ -1005,7 +958,7 @@ fn run(args: &[String]) -> i32 {
     let value = match parser.parse() {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("jq: parse error: {}", e);
+            eprintln!("jqc: parse error: {}", e);
             return JQ_ERROR_UNKNOWN;
         }
     };
@@ -1191,7 +1144,7 @@ mod tests {
     #[test]
     fn test_help_output_matches_jq() {
         // Verify our help text matches jq's -h output
-        assert!(JQ_HELP.contains("jq - commandline JSON processor"));
+        assert!(JQ_HELP.contains("jqc - commandline JSON processor"));
         assert!(JQ_HELP.contains("Usage:"));
         assert!(JQ_HELP.contains("-h, --help"));
         assert!(JQ_HELP.contains("--version"));
