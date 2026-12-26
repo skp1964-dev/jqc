@@ -1,33 +1,78 @@
-# jq+
+# jqc
 
-Basic Rust project initialized with mise + cargo.
+A Rust reimplementation of [`jq`](https://jqlang.org/) that behaves identically to `jq`
+for the same JSON inputs (command syntax, CLI flags, help output, error messages, exit
+codes, output formatting). Outputs may differ only where the names `jq` and `jqc` are
+referred (help text, error prefixes, version string).
+
+In addition to strict JSON, `jqc` safely handles **JSONC** (JSON with `//` and `/* */`
+comments) and adds **multi-format** support (`--from`/`--to` for YAML, TOML, CBOR, XML),
+using [`01mf02/jaq`](https://github.com/01mf02/jaq) as the reference for those formats.
+
+## Features
+
+- **JSON**: byte-identical output to `jq` for pure JSON inputs.
+- **JSONC**: `//` line comments and `/* */` block comments via `--jsonc` / `--strip-comments`,
+  string-aware (comments inside strings like `"http://..."` are preserved).
+- **Multi-format**: `--from <fmt>` / `--to <fmt>` for `yaml`, `toml`, `cbor`, `xml`
+  (plus `json`). XML uses the canonical `{"t": tag, "a"?: attrs, "c"?: children}`
+  ("tac") representation, matching jaq.
+- **jq-compatible CLI**: `-h/--help`, `-n`, `-R`, `-s`, `-c`, `-r`, `-a`, `-S`, `-V`,
+  `--from`, `--to`, `--`, etc. `jqc -h` matches `jq -h` except for `jq`/`jqc` naming.
+- **Literal-preserving numbers**: `1e10` stays `1e10` (not `10000000000`).
 
 ## Quick start
 
 ```bash
-mise trust
-mise install
-mise run build
-mise run run
-mise run test
+# Build
+cargo build
+
+# Run tests
+cargo test
+
+# Pretty-print JSON (like jq .)
+echo '{"foo": 0}' | cargo run --quiet -- .
+
+# JSONC with comments
+echo '{"a": 1 // comment
+}' | cargo run --quiet -- --jsonc .
+
+# Convert YAML -> JSON
+echo 'foo: bar' | cargo run --quiet -- --from yaml .
+
+# Convert JSON -> TOML
+echo '{"a": 1}' | cargo run --quiet -- --to toml .
+
+# Convert JSON -> XML (tac representation)
+echo '{"t":"a","c":["hi"]}' | cargo run --quiet -- --to xml .
 ```
 
-## Structure
+## Verification
 
-- `mise.toml` — tool versions, env, tasks
-- `Cargo.toml` — crate metadata and dependencies
-- `Cargo.lock` — locked dependencies (commit this)
-- `src/main.rs` — entry point
-- `scripts/` — executable scripts (on PATH when in project)
+`jqc` is validated differentially against `jq` (JSON) and `jaq` (formats):
 
-## Commands
+- `jq -h` vs `jqc -h`: identical except `jq`/`jqc` naming.
+- JSON output: byte-identical to `jq`.
+- Error messages / exit codes: identical except `jq:`/`jqc:` prefix.
+- XML/CBOR/TOML/YAML vs `jaq`: match where the reference crates agree.
 
-| Task | Command |
-|------|---------|
-| Build | `mise run build` |
-| Run | `mise run run` |
-| Test | `mise run test` |
-| Release build | `mise run build-release` |
-| Lint | `mise run lint` |
-| Format | `mise run fmt` |
-| Add dependency | `mise run add serde` |
+Run `cargo test` (25 unit tests + 8 differential integration tests; the integration
+tests are skipped when the `jaq` reference binary is absent).
+
+## Project layout
+
+- `Cargo.toml` — package `jqc` v0.1.0, edition 2024
+- `src/main.rs` — entry point, `run()`/`main()`, unit tests
+- `src/cli.rs` — `Options`, `parse_args()`, `JQ_HELP`
+- `src/parser.rs` — `CharReader`, `JsonValue`, `Parser` (port of jq's `jv_parse.c`)
+- `src/formatter.rs` — jq-compatible pretty printing
+- `src/jsonc.rs` — string-aware JSONC comment stripping
+- `src/error.rs` — exit codes
+- `src/format.rs` — `Format` enum and YAML/TOML/CBOR/XML conversions
+- `src/lib.rs` — lib crate root
+- `tests/differential.rs` — integration tests against `jq` and `jaq`
+- `AGENTS.md` — prioritised requirements and implementation plan
+
+## Requirements
+
+- Rust toolchain (rustc/cargo). Builds offline from the cached crate registry.

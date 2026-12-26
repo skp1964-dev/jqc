@@ -2,5 +2,12 @@
 name = "jqc"
 version = "0.1.0"
 edition = "2024"
+description = "A drop-in jq-like JSON processor with JSONC, JSON5 and multi-format (YAML/TOML/CBOR/XML) support."
+license = "MIT"
 
 [dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_yaml = "0.9.34"
+toml = "0.8.23"
+ciborium = "0.2.2"
+xmlparser = "0.13.6"

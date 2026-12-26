@@ -83,6 +83,10 @@ pub struct Options {
     pub ascii_output: bool,
     pub sort_keys: bool,
     pub jsonc: bool,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub help_cmd: bool,
+    pub help_topic: Option<String>,
     pub filter: Option<String>,
     pub files: Vec<String>,
 }
@@ -99,6 +103,10 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         ascii_output: false,
         sort_keys: false,
         jsonc: false,
+        from: None,
+        to: None,
+        help_cmd: false,
+        help_topic: None,
         filter: None,
         files: Vec::new(),
     };
@@ -136,6 +144,18 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         } else if arg == "--jsonc" || arg == "--strip-comments" {
             opts.jsonc = true;
             i += 1;
+        } else if arg == "--from" {
+            if i + 1 >= args.len() {
+                return Err("jqc: error: --from requires a format".to_string());
+            }
+            opts.from = Some(args[i + 1].clone());
+            i += 2;
+        } else if arg == "--to" {
+            if i + 1 >= args.len() {
+                return Err("jqc: error: --to requires a format".to_string());
+            }
+            opts.to = Some(args[i + 1].clone());
+            i += 2;
         } else if arg == "--" {
             i += 1;
             while i < args.len() {
@@ -145,20 +165,29 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         } else if arg.starts_with('-') && arg.len() > 1 {
             return Err(format!("jqc: error: unknown option {}", arg));
         } else {
-            if opts.filter.is_none() {
-                opts.filter = Some(arg.clone());
+            if opts.filter.is_none() && arg == "help" {
+                opts.help_cmd = true;
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') {
+                    opts.help_topic = Some(args[i].clone());
+                    i += 1;
+                }
             } else {
-                opts.files.push(arg.clone());
+                if opts.filter.is_none() {
+                    opts.filter = Some(arg.clone());
+                } else {
+                    opts.files.push(arg.clone());
+                }
+                i += 1;
             }
-            i += 1;
         }
     }
 
     Ok(opts)
 }
 
-pub fn read_stdin() -> String {
-    let mut buf = String::new();
-    let _ = std::io::stdin().read_to_string(&mut buf);
+pub fn read_stdin_bytes() -> Vec<u8> {
+    let mut buf = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut buf);
     buf
 }

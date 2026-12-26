@@ -274,7 +274,7 @@ impl Parser {
         }
     }
 
-    fn parse_array_contents(&mut self) -> Result<(), String> {
+    pub(crate) fn parse_array_contents(&mut self) -> Result<(), String> {
         self.reader.skip_whitespace();
         match self.reader.peek() {
             Some(']') => {
@@ -328,7 +328,7 @@ impl Parser {
         }
     }
 
-    fn parse_object_contents(&mut self) -> Result<(), String> {
+    pub(crate) fn parse_object_contents(&mut self) -> Result<(), String> {
         self.reader.skip_whitespace();
         match self.reader.peek() {
             Some('}') => {
@@ -419,7 +419,7 @@ impl Parser {
         }
     }
 
-    fn parse_string(&mut self) -> Result<String, String> {
+    pub(crate) fn parse_string(&mut self) -> Result<String, String> {
         // Expect opening quote
         if self.reader.peek() != Some('"') {
             return Err(self.err("Expected string"));
@@ -470,7 +470,7 @@ impl Parser {
         }
     }
 
-    fn append_utf8(codepoint: u32, out: &mut String) {
+    pub(crate) fn append_utf8(codepoint: u32, out: &mut String) {
         if codepoint < 0x80 {
             out.push(codepoint as u8 as char);
         } else if codepoint < 0x800 {
@@ -488,7 +488,7 @@ impl Parser {
         }
     }
 
-    fn parse_literal(&mut self) -> Result<JsonValue, String> {
+    pub(crate) fn parse_literal(&mut self) -> Result<JsonValue, String> {
         let start = self.reader.pos;
         while let Some(c) = self.reader.peek() {
             match c {
@@ -514,7 +514,7 @@ impl Parser {
         }
     }
 
-    fn parse_number(&mut self) -> Result<String, String> {
+    pub(crate) fn parse_number(&mut self) -> Result<String, String> {
         let start = self.reader.pos;
         // Optional minus
         if self.reader.peek() == Some('-') {

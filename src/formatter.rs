@@ -73,7 +73,7 @@ pub fn write_value(out: &mut String, value: &JsonValue, indent: usize, compact: 
     }
 }
 
-fn write_string(out: &mut String, s: &str) {
+pub fn write_string(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
