@@ -1,6 +1,6 @@
 [package]
 name = "jqc"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A drop-in jq-like JSON processor with JSONC, JSON5 and multi-format (YAML/TOML/CBOR/XML) support."
 license = "MIT"

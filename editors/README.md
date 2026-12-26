@@ -54,8 +54,8 @@ scripts/install-local.sh --dir ~/.local/bin
 Verify:
 
 ```sh
-jqc --version     # jqc-0.1.0
-jqc-fmt --help    # jqc-fmt - JSON/JSONC formatter [version 0.1.0]
+jqc --version     # jqc-0.2.0
+jqc-fmt --help    # jqc-fmt - JSON/JSONC formatter [version 0.2.0]
 jqc-lsp </dev/null # starts LSP over stdio (exits 0 at EOF)
 ```
 
@@ -162,7 +162,7 @@ provided in `editors/vscode/`:
 Install it by copying the folder into VS Code's extensions directory:
 
 ```sh
-EXT_DIR="${VSCODE_EXTENSIONS:-$HOME/.vscode/extensions}/jqc.jqc-vscode-0.1.0"
+EXT_DIR="${VSCODE_EXTENSIONS:-$HOME/.vscode/extensions}/jqc.jqc-vscode-0.2.0"
 mkdir -p "$EXT_DIR"
 cp editors/vscode/package.json editors/vscode/extension.js "$EXT_DIR"/
 ```

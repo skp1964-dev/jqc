@@ -86,7 +86,7 @@ Provenance and licenses are listed in `tests/corpus/README.md`.
 
 ## Project layout
 
-- `Cargo.toml` — package `jqc` v0.1.0, edition 2024
+- `Cargo.toml` — package `jqc` v0.2.0, edition 2024
 - `src/main.rs` — entry point; selects the personality (`jqc`, `jqc-fmt`, `jqc-lsp`) from `argv[0]`
 - `src/app.rs` — `run_jq()`, `run_fmt()`, `run_lsp_entry()`
 - `src/cli.rs` — `Options`, `parse_args()`, `JQ_HELP`

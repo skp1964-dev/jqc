@@ -39,9 +39,9 @@ jqc-lsp --help | head -1
 Expected output:
 
 ```
-jqc-0.1.0
-jqc-fmt - JSON/JSONC formatter [version 0.1.0]
-jqc-lsp - JSON/JSONC language server [version 0.1.0]
+jqc-0.2.0
+jqc-fmt - JSON/JSONC formatter [version 0.2.0]
+jqc-lsp - JSON/JSONC language server [version 0.2.0]
 ```
 
 Now create a scratch directory for the tutorial and remember the project root:
@@ -652,7 +652,7 @@ PY
 Expected output:
 
 ```
-server: jqc-lsp 0.1.0
+server: jqc-lsp 0.2.0
 documentFormattingProvider: True
 hoverProvider: True
 diagnostics: []

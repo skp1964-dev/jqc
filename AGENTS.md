@@ -7,7 +7,7 @@
 In addition to strict JSON, `jqc` safely handles **JSONC** (JSON with `//` and `/* */` comments) and adds **multi-format** support (`--from`/`--to` for YAML, TOML, CBOR, XML), using [`01mf02/jaq`](https://github.com/01mf02/jaq) as the reference for those formats.
 
 Project root: `/home/sysadmin/Projects/02-JSON/jq+`
-Rust project: package `jqc` v0.1.0, edition 2024, single Cargo project at root.
+Rust project: package `jqc` v0.2.0, edition 2024, single Cargo project at root.
 Rust source: `jq+/src/`
 jq reference binary: `/usr/bin/jq` (1.8.1). jaq reference binary: `jaq/` at project root (v3.2.0).
 
@@ -132,7 +132,7 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 
 | File | Role |
 |------|------|
-| `Cargo.toml` | package `jqc` v0.1.0, deps: `serde`, `serde_yaml`, `toml`, `ciborium`, `xmlparser`, `serde_json` |
+| `Cargo.toml` | package `jqc` v0.2.0, deps: `serde`, `serde_yaml`, `toml`, `ciborium`, `xmlparser`, `serde_json` |
 | `src/main.rs` | thin dispatcher: selects personality from `argv[0]` |
 | `src/app.rs` | `run_jq()`, `run_fmt()`, `run_lsp_entry()` + inline unit tests |
 | `src/editor.rs` | editor integration manager: `install-editor` / `uninstall-editor` / `editor-status` for VS Code, Zed and Helix (JSONC/TOML surgical editing, validation, atomic writes, backups) |
@@ -237,14 +237,14 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
    - **VS Code**: `editors/vscode/` minimal extension (no npm dependencies): `package.json` manifest + `extension.js` implementing a small LSP client over stdio (`jqc-lsp`) and registering `jqc-fmt` as the formatting provider; diagnostics, formatting, range formatting, hover, completion, document symbols, folding ranges, selection ranges
      - Verified headlessly with a mocked `vscode` API (`node editors/vscode/test/mock-test.js`, `mise run test-editors`): activation spawns `jqc-lsp`, initialize completes, didOpen/didChange/didClose diagnostics, formatting via `jqc-fmt` (comment preservation), rangeFormatting, hover, completion, documentSymbol, foldingRange, selectionRange
      - NOT TESTED LIVE: VS Code cannot be launched in the headless sandbox (Electron needs a display)
-   - Installed on this machine: binaries in `~/.local/bin/`, Helix config appended to `~/.config/helix/languages.toml` (backup: `languages.toml.bak-jqc-*`), Zed config inserted into `~/.config/zed/settings.json` (backup: `settings.json.bak-jqc-*`), VS Code extension at `~/.vscode/extensions/jqc.jqc-vscode-0.1.0/`
+   - Installed on this machine: binaries in `~/.local/bin/`, Helix config appended to `~/.config/helix/languages.toml` (backup: `languages.toml.bak-jqc-*`), Zed config inserted into `~/.config/zed/settings.json` (backup: `settings.json.bak-jqc-*`), VS Code extension at `~/.vscode/extensions/jqc.jqc-vscode-0.2.0/`
 6. **Offline caveat**: adding new crates (e.g. `saphyr` for exact YAML parity, `clap`, `quick-xml`, `lsp-types`) requires network access to crates.io; the sandbox currently builds offline from the cached registry.
 
 ## Files (key)
 - `AGENTS.md` — this file
 - `USERGUIDE.md` — comprehensive user reference (CLI, filter language, JSONC, formats, formatter, LSP, editor install, packaging, testing, limitations)
 - `TUTORIAL.md` — hands-on tutorial; every shell block is executed by `scripts/test-tutorial.sh` (mise task `test-tutorial`)
-- `Cargo.toml` — package `jqc` v0.1.0
+- `Cargo.toml` — package `jqc` v0.2.0
 - `src/main.rs`, `src/app.rs`, `src/cli.rs`, `src/parser.rs`, `src/formatter.rs`, `src/jsonc.rs`, `src/jsonc_fmt.rs`, `src/lsp.rs`, `src/error.rs`, `src/format.rs`, `src/lib.rs`
 - `tests/differential.rs`, `tests/trailing_tests.rs`, `tests/jsonc_cli_tests.rs`, `tests/flags_tests.rs`, `tests/lsp_tests.rs`, `tests/corpus_tests.rs`, `tests/editor_install_tests.rs`, `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs`
 - `tests/corpus/` — web corpus of real JSON/JSONC/JSON5 documents (`README.md` documents provenance and licenses)

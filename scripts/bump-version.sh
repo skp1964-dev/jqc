@@ -4,8 +4,10 @@
 #   Cargo.toml        [package] version
 #   Cargo.lock        jqc package entry
 #   debian/changelog  new top entry (jqc (X.Y.Z-1) stable; urgency=medium)
-#   README.md         documentation references ("vX.Y.Z")
-#   AGENTS.md         documentation references ("vX.Y.Z")
+#   README.md, AGENTS.md, USERGUIDE.md, TUTORIAL.md, editors/README.md
+#                      documentation references to the version
+#   editors/vscode/package.json, editors/vscode/extension.js
+#                      VS Code extension manifest and client version
 #
 # Usage: scripts/bump-version.sh [patch|minor|major|X.Y.Z]
 #        (default: patch)
@@ -79,12 +81,17 @@ DATE=$(LC_ALL=C date -R)
     cat debian/changelog
 } > debian/changelog.tmp && mv debian/changelog.tmp debian/changelog
 
-# 4. Documentation references ("vX.Y.Z")
+# 4. Documentation and VS Code extension references
 OLD_RE=$(printf '%s' "$CURRENT" | sed 's/\./\\./g')
-for doc in README.md AGENTS.md; do
+for doc in README.md AGENTS.md USERGUIDE.md TUTORIAL.md editors/README.md; do
     if [ -f "$doc" ]; then
-        sed -i "s/v$OLD_RE/v$NEW/g" "$doc"
+        sed -i "s/$OLD_RE/$NEW/g" "$doc"
+    fi
+done
+for f in editors/vscode/package.json editors/vscode/extension.js; do
+    if [ -f "$f" ]; then
+        sed -i "s/$OLD_RE/$NEW/g" "$f"
     fi
 done
 
-echo "Updated Cargo.toml, Cargo.lock, debian/changelog, README.md, AGENTS.md to $NEW"
+echo "Updated Cargo.toml, Cargo.lock, debian/changelog, docs and VS Code extension to $NEW"

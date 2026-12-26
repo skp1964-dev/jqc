@@ -1,6 +1,6 @@
 # jqc User Guide
 
-Comprehensive reference for **jqc** (version 0.1.0) — a Rust reimplementation of
+Comprehensive reference for **jqc** (version 0.2.0) — a Rust reimplementation of
 [`jq`](https://jqlang.org/) with JSONC and multi-format support.
 
 For a guided, hands-on walkthrough see [`TUTORIAL.md`](TUTORIAL.md).
@@ -88,16 +88,16 @@ This installs:
 Verify:
 
 ```sh
-jqc --version     # jqc-0.1.0
-jqc-fmt --help    # jqc-fmt - JSON/JSONC formatter [version 0.1.0]
-jqc-lsp --help    # jqc-lsp - JSON/JSONC language server [version 0.1.0]
+jqc --version     # jqc-0.2.0
+jqc-fmt --help    # jqc-fmt - JSON/JSONC formatter [version 0.2.0]
+jqc-lsp --help    # jqc-lsp - JSON/JSONC language server [version 0.2.0]
 ```
 
 ### Packages
 
 ```sh
-mise run package-crate   # → target/package/jqc-0.1.0.crate
-mise run package-deb     # → target/debian/jqc_0.1.0-1_amd64.deb (single deb, with symlinks)
+mise run package-crate   # → target/package/jqc-0.2.0.crate
+mise run package-deb     # → target/debian/jqc_0.2.0-1_amd64.deb (single deb, with symlinks)
 mise run package-dpkg    # split jqc, jqc-fmt, jqc-lsp debs via debian/ + dpkg-buildpackage
 mise run package         # crate + deb
 ```
@@ -517,7 +517,7 @@ started by an editor.
     "selectionRangeProvider": true,
     "completionProvider": { "triggerCharacters": ["\"", ":", ".", "["], "resolveProvider": false }
   },
-  "serverInfo": { "name": "jqc-lsp", "version": "0.1.0" }
+  "serverInfo": { "name": "jqc-lsp", "version": "0.2.0" }
 }
 ```
 
@@ -748,13 +748,19 @@ exit with code 2.
 
 ### GitHub Actions
 
-`.github/workflows/release.yml` runs on pushed tags matching `v*`: builds the release
-binary, runs the test suite, creates a tarball and publishes a GitHub release.
-Create a release with:
+`.github/workflows/release.yml` runs on pushed tags matching `v*`. It runs the test
+suite in release mode, builds the release binary, and publishes a GitHub release with:
+
+- `jqc-v<version>-x86_64-unknown-linux-gnu.tar.gz` — contains the `jqc` binary plus
+the `jqc-fmt -> jqc` and `jqc-lsp -> jqc` symlinks
+- `jqc_<version>-1_amd64.deb` — the Debian package (built with `cargo deb`)
+- `jqc-<version>.crate` — the Cargo crate (built with `cargo package`)
+
+Create and publish a release with:
 
 ```sh
-mise run bump minor
-mise run release
+mise run bump minor   # update all version references in Cargo.toml, Cargo.lock, debian/changelog, docs and the VS Code extension
+mise run release       # test, commit the bump, tag v<version>, push (triggers CI)
 ```
 
 ---

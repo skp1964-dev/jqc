@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -15,22 +18,52 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release
-        run: cargo build --release --offline
+      - name: Show toolchain and tag
+        run: |
+          rustc --version
+          cargo --version
+          echo "Tag: ${GITHUB_REF_NAME}"
 
       - name: Run test suite
-        run: cargo test --offline --release
+        run: cargo test --release
 
-      - name: Create release tarball
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Build Cargo crate (.crate)
         run: |
-          mkdir -p dist
-          install -m 755 target/release/jqc dist/jqc-${{ github.ref_name }}-x86_64-unknown-linux-gnu
-          tar -czf dist/jqc-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz -C dist jqc-${{ github.ref_name }}-x86_64-unknown-linux-gnu
+          cargo package --locked
+          ls -l target/package/*.crate
+
+      - name: Install cargo-deb
+        run: cargo install cargo-deb --locked
+
+      - name: Build Debian package (.deb)
+        run: |
+          cargo deb
+          ls -l target/debian/*.deb
+
+      - name: Create release tarball (jqc, jqc-fmt, jqc-lsp)
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          NAME="jqc-${TAG}-x86_64-unknown-linux-gnu"
+          mkdir -p "dist/${NAME}"
+          install -m 755 target/release/jqc "dist/${NAME}/jqc"
+          ln -sf jqc "dist/${NAME}/jqc-fmt"
+          ln -sf jqc "dist/${NAME}/jqc-lsp"
+          tar -czf "dist/${NAME}.tar.gz" -C dist "${NAME}"
+          echo "Tarball contents:"
+          tar -tzvf "dist/${NAME}.tar.gz"
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v1
         with:
-          files: dist/jqc-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz
+          files: |
+            dist/jqc-*.tar.gz
+            target/debian/*.deb
+            target/package/*.crate
+          fail_on_unmatched_files: true
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,3 +1,9 @@
+jqc (0.2.0-1) stable; urgency=medium
+
+  * Release 0.2.0
+
+ -- jqc Maintainer <jqc-maintainer@example.com>  Sun, 27 Dec 2026 07:27:10 +0800
+
 jqc (0.1.0-1) stable; urgency=medium
 
   * Initial release. jq-compatible JSON processor with JSONC,

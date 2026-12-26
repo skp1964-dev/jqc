@@ -2,7 +2,7 @@
   "name": "jqc-vscode",
   "displayName": "jqc — jq-compatible JSON/JSONC tools",
   "description": "JSON/JSONC language support using jqc-lsp (language server) and jqc-fmt (formatter).",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "jqc",
   "license": "MIT",
   "repository": {
