@@ -141,6 +141,7 @@ pub struct Parser {
     max_depth: usize,
     error_line: usize,
     error_column: usize,
+    allow_trailing: bool,
 }
 
 impl Parser {
@@ -154,7 +155,15 @@ impl Parser {
             max_depth: MAX_DEPTH,
             error_line: 1,
             error_column: 0,
+            allow_trailing: false,
         }
+    }
+
+    /// Allow trailing commas in arrays and objects — the `jsonc.trailing@1`
+    /// dialect.  Strict JSON (the default) rejects them.
+    pub fn allow_trailing_commas(mut self) -> Self {
+        self.allow_trailing = true;
+        self
     }
 
     /// Create an error with the current reader position.
@@ -206,7 +215,7 @@ impl Parser {
                 if let JsonValue::Array(arr) = self.stack.last_mut().unwrap() {
                     arr.push(val);
                 }
-            } else if self.last_seen == LastSeen::Comma {
+            } else if self.last_seen == LastSeen::Comma && !self.allow_trailing {
                 // Trailing comma: [1,] or [,] — error
                 return Err(self.err("Expected another array element"));
             }
@@ -302,6 +311,10 @@ impl Parser {
                             self.reader.skip_whitespace();
                             match self.reader.peek() {
                                 Some(']') => {
+                                    if self.allow_trailing {
+                                        self.reader.next();
+                                        return self.close_container(']');
+                                    }
                                     // Trailing comma: [1,] — error
                                     return Err(self.err("Expected another array element"));
                                 }
@@ -377,6 +390,10 @@ impl Parser {
                             self.reader.skip_whitespace();
                             match self.reader.peek() {
                                 Some('}') => {
+                                    if self.allow_trailing {
+                                        self.reader.next();
+                                        return self.close_container('}');
+                                    }
                                     // Trailing comma: {"a":1,} — error
                                     return Err(self.err("Expected another key-value pair"));
                                 }
@@ -452,7 +469,38 @@ impl Parser {
                             }
                             let codepoint = u32::from_str_radix(&hex, 16)
                                 .map_err(|_| self.err("Invalid characters in \\uXXXX escape"))?;
-                            Self::append_utf8(codepoint, &mut out);
+                            if (0xD800..=0xDBFF).contains(&codepoint) {
+                                // High surrogate: must be followed by a \uXXXX low surrogate.
+                                if self.reader.peek() == Some('\\') {
+                                    self.reader.next();
+                                    if self.reader.peek() == Some('u') {
+                                        self.reader.next();
+                                        let lo_hex: String =
+                                            (0..4).filter_map(|_| self.reader.next()).collect();
+                                        if lo_hex.len() == 4 {
+                                            if let Ok(lo) = u32::from_str_radix(&lo_hex, 16) {
+                                                if (0xDC00..=0xDFFF).contains(&lo) {
+                                                    let combined = 0x10000
+                                                        + ((codepoint - 0xD800) << 10)
+                                                        + (lo - 0xDC00);
+                                                    if let Some(ch) = char::from_u32(combined) {
+                                                        out.push(ch);
+                                                    }
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                return Err(self.err(
+                                    "Invalid \\uXXXX\\uXXXX surrogate pair escape",
+                                ));
+                            } else if (0xDC00..=0xDFFF).contains(&codepoint) {
+                                // Lone low surrogate → replacement character (like jq).
+                                out.push('\u{FFFD}');
+                            } else if let Some(ch) = char::from_u32(codepoint) {
+                                out.push(ch);
+                            }
                         }
                         Some(c) => return Err(self.err(&format!("Invalid escape: \\{}", c))),
                         None => return Err(self.err("Expected escape character at end of string")),
@@ -467,24 +515,6 @@ impl Parser {
                 }
                 None => return Err(self.err("Unfinished string at EOF")),
             }
-        }
-    }
-
-    pub(crate) fn append_utf8(codepoint: u32, out: &mut String) {
-        if codepoint < 0x80 {
-            out.push(codepoint as u8 as char);
-        } else if codepoint < 0x800 {
-            out.push((0xC0u32 | ((codepoint >> 6) & 0x3F)) as u8 as char);
-            out.push((0x80u32 | (codepoint & 0x3F)) as u8 as char);
-        } else if codepoint < 0x10000 {
-            out.push((0xE0u32 | ((codepoint >> 12) & 0x0F)) as u8 as char);
-            out.push((0x80u32 | ((codepoint >> 6) & 0x3F)) as u8 as char);
-            out.push((0x80u32 | (codepoint & 0x3F)) as u8 as char);
-        } else {
-            out.push((0xF0u32 | ((codepoint >> 18) & 0x07)) as u8 as char);
-            out.push((0x80u32 | ((codepoint >> 12) & 0x3F)) as u8 as char);
-            out.push((0x80u32 | ((codepoint >> 6) & 0x3F)) as u8 as char);
-            out.push((0x80u32 | (codepoint & 0x3F)) as u8 as char);
         }
     }
 
@@ -576,5 +606,175 @@ impl Parser {
             Some(v) => Ok(v),
             None => Err(self.err("Expected JSON value")),
         }
+    }
+
+    /// Parse a sequence of JSON values (jq input semantics: one or more JSON
+    /// texts separated by whitespace).  Returns an empty vec for empty or
+    /// whitespace-only input.
+    pub fn parse_sequence(mut self) -> Result<Vec<JsonValue>, String> {
+        let mut values = Vec::new();
+        loop {
+            self.reader.skip_whitespace();
+            if self.reader.peek().is_none() {
+                break;
+            }
+            self.parse_value()?;
+            let v = self
+                .next
+                .take()
+                .ok_or_else(|| self.err("Expected JSON value"))?;
+            values.push(v);
+        }
+        Ok(values)
+    }
+
+    /// Like `parse_sequence`, but tolerates a parse error after some values
+    /// have already been parsed: the successfully parsed values are returned
+    /// together with the error, mirroring jq's streaming behaviour where
+    /// values before a parse error are still processed and output.
+    ///
+    /// Each value is paired with the line number jq reports for runtime
+    /// errors on that value (`error (at <stdin>:N)`): the number of newlines
+    /// in the input up to the end of the line containing the value, where a
+    /// trailing newline on that line counts.
+    pub fn parse_sequence_partial(mut self) -> ParsedSequence {
+        let mut values = Vec::new();
+        let error;
+        loop {
+            self.reader.skip_whitespace();
+            if self.reader.peek().is_none() {
+                error = None;
+                break;
+            }
+            match self.parse_value() {
+                Ok(()) => {}
+                Err(e) => {
+                    error = Some(e);
+                    break;
+                }
+            }
+            let v = match self.next.take() {
+                Some(v) => v,
+                None => {
+                    error = Some(self.err("Expected JSON value"));
+                    break;
+                }
+            };
+            let line = self.jq_error_line();
+            values.push(ParsedValue { value: v, line });
+        }
+        ParsedSequence { values, error }
+    }
+
+    /// Line number reported by jq for runtime errors on the value that was
+    /// just parsed (see `parse_sequence_partial`).
+    fn jq_error_line(&self) -> usize {
+        let newlines_consumed = self.reader.line - 1;
+        let has_newline_ahead = self.reader.chars[self.reader.pos..].contains(&'\n');
+        newlines_consumed + usize::from(has_newline_ahead)
+    }
+}
+
+/// One top-level parsed value and the line number jq would report for runtime
+/// errors on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedValue {
+    pub value: JsonValue,
+    pub line: usize,
+}
+
+/// The outcome of parsing a sequence of values, including any values parsed
+/// before a parse error.
+#[derive(Debug, Clone, Default)]
+pub struct ParsedSequence {
+    pub values: Vec<ParsedValue>,
+    pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn num(s: &str) -> JsonValue {
+        JsonValue::Number(s.to_string())
+    }
+
+    #[test]
+    fn test_trailing_comma_array_allowed() {
+        assert_eq!(
+            Parser::new("[1, 2,]").allow_trailing_commas().parse().unwrap(),
+            JsonValue::Array(vec![num("1"), num("2")])
+        );
+    }
+
+    #[test]
+    fn test_trailing_comma_single_element_array() {
+        assert_eq!(
+            Parser::new("[1,]").allow_trailing_commas().parse().unwrap(),
+            JsonValue::Array(vec![num("1")])
+        );
+    }
+
+    #[test]
+    fn test_trailing_comma_object_allowed() {
+        assert_eq!(
+            Parser::new("{\"a\": 1,}").allow_trailing_commas().parse().unwrap(),
+            JsonValue::Object(vec![("a".to_string(), num("1"))])
+        );
+    }
+
+    #[test]
+    fn test_trailing_comma_nested_allowed() {
+        assert_eq!(
+            Parser::new("{\"a\": [1, 2,], \"b\": {\"c\": 3,},}")
+                .allow_trailing_commas()
+                .parse()
+                .unwrap(),
+            JsonValue::Object(vec![
+                ("a".to_string(), JsonValue::Array(vec![num("1"), num("2")])),
+                ("b".to_string(), JsonValue::Object(vec![("c".to_string(), num("3"))])),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_trailing_comma_strict_rejected() {
+        assert!(Parser::new("[1,]").parse().is_err());
+        assert!(Parser::new("{\"a\": 1,}").parse().is_err());
+    }
+
+    #[test]
+    fn test_leading_comma_still_rejected_even_when_allowed() {
+        assert!(Parser::new("[,]").allow_trailing_commas().parse().is_err());
+        assert!(Parser::new("[1, , 2]").allow_trailing_commas().parse().is_err());
+    }
+
+    #[test]
+    fn test_parse_sequence_multiple_values() {
+        assert_eq!(
+            Parser::new("1 2 3").parse_sequence().unwrap(),
+            vec![num("1"), num("2"), num("3")]
+        );
+        assert_eq!(
+            Parser::new("{\"a\":1}{\"b\":2}").parse_sequence().unwrap(),
+            vec![
+                JsonValue::Object(vec![("a".to_string(), num("1"))]),
+                JsonValue::Object(vec![("b".to_string(), num("2"))]),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_sequence_empty() {
+        assert!(Parser::new("").parse_sequence().unwrap().is_empty());
+        assert!(Parser::new("  \n\t ").parse_sequence().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_parse_sequence_single_value() {
+        assert_eq!(
+            Parser::new("42").parse_sequence().unwrap(),
+            vec![num("42")]
+        );
     }
 }

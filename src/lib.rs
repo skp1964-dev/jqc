@@ -3,13 +3,18 @@
 //! This library provides the core parsing, formatting, and JSONC comment
 //! stripping functionality used by the jqc, jqc-fmt, and jqc-lsp binaries.
 
+pub mod app;
 pub mod cli;
 pub mod error;
+pub mod filter;
+pub mod filter_eval;
 pub mod format;
+pub mod formatter;
 pub mod help;
 pub mod jsonc;
+pub mod jsonc_fmt;
+pub mod lsp;
 pub mod parser;
-pub mod formatter;
 
 // Re-export commonly used types
 pub use parser::{

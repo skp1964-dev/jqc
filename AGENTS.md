@@ -17,7 +17,8 @@ jq reference binary: `/usr/bin/jq` (1.8.1). jaq reference binary: `jaq/` at proj
 - JSON output for pure JSON inputs: byte-identical to `jq` ✅ (verified)
 - Error messages / exit codes: identical except `jq:`→`jqc:` prefix ✅ (verified)
 - Build: zero warnings ✅
-- Tests: 25 unit tests + 8 differential integration tests, all passing ✅
+- Tests: 251 tests (69 lib unit + 182 integration), all passing ✅
+- Multi-personality binaries by `argv[0]`: `jqc`, `jqc-fmt`, `jqc-lsp` ✅
 
 ## Prioritized Requirements
 
@@ -28,9 +29,9 @@ jq reference binary: `/usr/bin/jq` (1.8.1). jaq reference binary: `jaq/` at proj
 - String-aware comment stripping (comments inside strings are NOT stripped) ✅
 - Option `--strip-comments` or `--jsonc` flag ✅
 
-### 2. JSONC Variants ⚠️ PARTIAL
-- `jsonc.default@1` - comments, no trailing commas (default) ✅
-- `jsonc.trailing@1` - comments AND trailing commas — NOT YET IMPLEMENTED
+### 2. JSONC Variants ✅ COMPLETED
+- `jsonc.default@1` - comments, no trailing commas (default, `--jsonc`) ✅
+- `jsonc.trailing@1` - comments AND trailing commas (`--jsonc-trailing`) ✅
 - Strict JSON parsing remains the default ✅
 
 ### 3. Multi-format support (`--from`/`--to`) ✅ IMPLEMENTED
@@ -50,12 +51,25 @@ Implemented conversions: **yaml, toml, cbor, xml**. (`csv`, `tsv`, `raw`, `raw0`
 
 ### 5. Command Syntax Preservation ✅ COMPLETED
 - `-h`/`--help` output matches jq format (with `jqc` naming) ✅
-- `-n`, `-R`, `-s`, `-c`, `-r`, `-a`, `-S`, `-V`, `-C`, `-M`, `-f`, `-L`, `-e` flags ✅
-- `--jsonc`, `--strip-comments`, `--from`, `--to` flags ✅
+- `-n` (null input), `-s`/`--slurp` (slurp + multi-value input) ✅
+- `-c` (compact), `-r`/`--raw-output`, `-j`/`--join-output`, `--raw-output0` ✅
+- `-R`, `-a`, `-S`, `-V` flags parsed (`-V` prints version; `-R`/`-a`/`-S` inert for `.`) ✅
+- `--jsonc`, `--strip-comments`, `--jsonc-trailing`, `--from`, `--to` flags ✅
+- `--arg`, `--argjson`, `--slurpfile`, `--rawfile` (variables validated + stored; not yet referenced by the `.` filter) ✅
+- `--stream` (streaming leaf-path output, byte-identical to `jq --stream`) ✅
 - `--` separator ✅
 - No filter provided → prints help (matches jq) ✅
-- Filter syntax compatibility — BASIC (identity filter `.`) ✅
-- `--argjson`, `--slurpfile`, `fromjson` with JSONC — NOT YET IMPLEMENTED
+- Filter syntax compatibility — field access, `.foo`, `.[0]` (incl. negative/float indices), `.[]`, slices `.[a:b]` (arrays + strings), pipes, `$name`, arithmetic, comparisons, `and/or/not`, `//`, `if/elif/else/end`, `..` recursive descent, `?` optional, `expr as $var | body`, `reduce`, `try/catch`, `error`, type-selection builtins (`scalars`, `numbers`, `strings`, `booleans`, `nulls`, `arrays`, `objects`, `iterables`, `finites`, `normals`), path builtins (`paths/0`, `paths/1`, `path/1`, `getpath/1`, `setpath/2`, `del/1`, `delpaths/1`), plus `length`, `keys`, `type`, `map`, `select`, `add`, `sort`, `unique`, `reverse`, `tostring`, `tonumber`, `join`, `split`, `startswith`, `endswith`, `contains`, `has`, `to_entries`, `from_entries`, `with_entries`, `range`, `explode`, `implode`, `toarray`, `first`, `last`, `flatten`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `ascii_downcase`, `ascii_upcase`, `not`, `empty`, `values`, `filter/1` ✅
+- Array/object construction collects ALL outputs (e.g. `[.[]]`, `{a: (1,2)}` cartesian product) ✅
+- null indexing returns null (`null | .a` → null, `null | .[0]` → null) ✅
+- Runtime error messages match jq: `jqc: error (at <stdin>:N): msg` with jq's per-value line number (`(at <unknown>)` for `-n`); errors do not abort processing and the exit code reflects the last value ✅
+- Streaming parse: values before a parse error are still output, then the parse error is reported (exit 5) ✅
+- Filter compile/validate before input read: undefined `$var`/function → exit 3 ✅
+- `--arg`, `--argjson`, `--slurpfile`, `--rawfile` variables now referenceable via `$name` ✅
+- CLI option-vs-filter rule matches jq: `-` followed by a letter (or `--`) is an option; `-5`, `-.foo`, `-$x` are filters ✅
+- `-e`/`--exit-status` (0 truthy / 1 false-or-null / 4 no output), `-f`/`--from-file`, `-L`/`--library-path` (accepted), `-C`/`--color-output`, `-M`/`--monochrome-output` (-M wins regardless of order), `--tab`, `--indent n` (-1..=7), `--unbuffered`, `--args`, `--jsonargs` (→ `$ARGS.positional`/`$ARGS.named`), `--seq` (RFC 7464), `--stream-errors`, `--build-configuration` ✅
+- `-R`/`--raw-input` (lines → strings; `-Rs` whole input; `-Rn` null), `-S`/`--sort-keys`, `-a`/`--ascii-output` (incl. surrogate pairs), `-C` ANSI colors match jq byte-for-byte ✅
+- Short option clusters (`-nc`, `-rS`, `-cf file`, `-a5` → `Unknown option -5`) and jq's `Unknown option` message format ✅
 
 ### 5. Online help ✅ IMPLEMENTED
 - `-h` / `--help` → short usage (jq-compatible, byte-identical to `jq -h` except naming) ✅
@@ -70,8 +84,22 @@ Implemented conversions: **yaml, toml, cbor, xml**. (`csv`, `tsv`, `raw`, `raw0`
 - Differential: error messages — IDENTICAL to `jq` (with `jqc:` prefix) ✅
 - Differential (vs `jaq`): XML/CBOR/TOML/YAML conversions — match where reference crates agree ✅
 - JSONC tests: comment stripping, string-aware preservation ✅
+- Per-format test suites (`json`, `jsonc`, `yaml`, `toml`, `cbor`, `xml`) on real documents ✅
 - Empty input handling — matches `jq` ✅
 - No-arguments behavior — prints help ✅
+
+### 7. Multi-personality binaries ✅ IMPLEMENTED
+A single executable whose behaviour is selected by its invocation name (`argv[0]`);
+packaging/install creates symlinks or wrappers for the alternate names.
+
+- `jqc` — drop-in `jq`-compatible processor (identity filter `.` supported) ✅
+- `jqc-fmt` — JSON/JSONC formatter, **comment-preserving** ✅
+- `jqc-lsp` — minimal JSON/JSONC language server over stdio ✅
+
+The formatter (`jqc-fmt`, and `jqc-lsp`'s `textDocument/formatting`) preserves the
+**text** of every comment and re-indents it to match the surrounding structure.
+Unlike the strict `jqc` parser (which mirrors `jq` and rejects trailing commas),
+the formatter accepts a trailing comma — the canonical JSONC formatter behaviour.
 
 ## Documented Divergences from `jaq` (formats only — not JSON)
 
@@ -100,20 +128,33 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 
 ## Current State of Code
 
-**25 unit tests + 8 differential integration tests, all passing; zero build warnings.**
+**251 tests (69 lib unit + 182 integration), all passing; zero build warnings.**
 
 | File | Role |
 |------|------|
-| `Cargo.toml` | package `jqc` v0.1.0, deps: `serde`, `serde_yaml`, `toml`, `ciborium`, `xmlparser` |
-| `src/main.rs` | entry point, `run()`/`main()`, inline unit tests |
+| `Cargo.toml` | package `jqc` v0.1.0, deps: `serde`, `serde_yaml`, `toml`, `ciborium`, `xmlparser`, `serde_json` |
+| `src/main.rs` | thin dispatcher: selects personality from `argv[0]` |
+| `src/app.rs` | `run_jq()`, `run_fmt()`, `run_lsp_entry()` + inline unit tests |
 | `src/cli.rs` | `Options`, `parse_args()`, `read_stdin_bytes()`, `JQ_HELP` (jq-compatible help text) |
-| `src/parser.rs` | `CharReader`, `JsonValue`, `Parser` (jq's `jv_parse.c` port) |
-| `src/formatter.rs` | `format_json()`, `write_value()`, `write_string()` |
+| `src/parser.rs` | `CharReader`, `JsonValue`, `Parser` (jq's `jv_parse.c` port; `allow_trailing_commas()`) |
+| `src/filter.rs` | jq filter lexer, parser, AST types (`BinOp`, `UnOp`, `Step`, `Expr`, `parse_filter`, `format_number`) |
+| `src/filter_eval.rs` | Filter evaluator + builtins (`eval_filter`, `eval_expr`, all jq builtins) |
+| `src/formatter.rs` | `format_json()`, `write_value()`, `write_string()`, plus `FormatOptions` / `format_json_with_options()` (compact, indent, tabs, sort keys, ASCII, color) and `write_string_ascii()` |
 | `src/jsonc.rs` | `strip_jsonc_comments()` (string-aware) |
-| `src/error.rs` | exit codes (`JQ_OK=0`, `JQ_ERROR_SYSTEM=2`, `JQ_ERROR_UNKNOWN=5`) |
+| `src/jsonc_fmt.rs` | comment-preserving JSONC tokeniser + pretty-printer (`format_jsonc`, `format_jsonc_with_indent`, `format_jsonc_with_options` for tabs) |
+| `src/lsp.rs` | LSP server (JSON-RPC over stdio): diagnostics, formatting/rangeFormatting (FormattingOptions), hover, completion, documentSymbol, foldingRange, selectionRange, structure scanner |
+| `src/error.rs` | exit codes (`JQ_OK=0`, `JQ_ERROR_SYSTEM=2`, `JQ_ERROR_COMPILE=3`, `JQ_ERROR_UNKNOWN=5`) |
 | `src/format.rs` | `Format` enum, `--from`/`--to` conversions for YAML/TOML/CBOR/XML |
 | `src/lib.rs` | lib crate root, re-exports |
 | `tests/differential.rs` | integration tests shelling out to `jqc` + `jaq` binaries (skipped if `jaq` absent) |
+| `tests/trailing_tests.rs` | `--jsonc-trailing` CLI integration tests |
+| `tests/jsonc_cli_tests.rs` | `--jsonc` CLI differential tests vs `jq` |
+| `tests/flags_tests.rs` | `-r`/`-j`/`--raw-output0`/`-s`/`--stream`/`--arg*` differential tests vs `jq` |
+| `tests/cli_options_tests.rs` | `-R`/`-S`/`-a`/`-e`/`-f`/`--tab`/`--indent`/`--args`/`--jsonargs`/`$ARGS`/`-C`/`-M`/`--seq`/clusters + unicode escape differential tests vs `jq` (15 tests) |
+| `tests/lsp_tests.rs` | end-to-end `jqc-lsp` tests (spawns bin as `jqc-lsp`, speaks LSP over stdio) |
+| `tests/filter_tests.rs` | jq filter language differential tests vs `jq` (59 tests) |
+| `tests/corpus_tests.rs` | web-corpus regression tests: real-world JSON/JSONC/JSON5 documents (`tests/corpus/`) |
+| `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs` | per-format test suites on real documents |
 | `jaq/` | reference binary (v3.2.0) |
 | `/usr/bin/jq` | reference binary (1.8.1) |
 
@@ -125,15 +166,67 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 - vs `jaq`: XML (`from`/`to`), CBOR round-trip, TOML (`from`/`to`), YAML scalar/float/map — match ✅
 
 ## Next Steps (in order)
-1. **Implement trailing comma dialect**: `jsonc.trailing@1` variant.
-2. **Add more differential tests**: `--stream`, `--slurp`, `--arg`/`--argjson`, `-r` flag.
-3. **Test JSONC documents more thoroughly**: nested comments, comments in arrays/objects.
-4. **Offline caveat**: adding new crates (e.g. `saphyr` for exact YAML parity, `clap`, `quick-xml`) requires network access to crates.io; the sandbox currently builds offline from the cached registry.
+1. **Implement the jq filter language** ✅ DONE (core language)
+   - Field access (`.foo`, `.[0]`, `.[]`), pipes, comma, array/object construction (arrays/objects collect all outputs; objects build cartesian product)
+   - Arithmetic (`+ - * / %`), comparisons (total order), `and/or/not`, `//` alt
+   - `if/elif/else/end`, `$var` lookup via `--arg`/`--argjson`/`--slurpfile`/`--rawfile`
+   - `..` recursive descent, `?` optional, `expr as $var | body`, `reduce src as $v (init; update)`, `try/catch`, `error`
+   - Slices `.[a:b]` (arrays/strings; negative/float/null bounds; in `path()`/`del()`)
+   - Path builtins: `paths/0`, `paths/1`, `path/1`, `getpath/1`, `setpath/2`, `del/1`, `delpaths/1`
+   - Type-selection builtins: `scalars`, `numbers`, `strings`, `booleans`, `nulls`, `arrays`, `objects`, `iterables`, `finites`, `normals`
+   - Builtins: `length`, `keys`, `type`, `map`, `select`, `add`, `sort`, `unique`, `reverse`, `tostring`, `tonumber`, `join`, `split`, `startswith`, `endswith`, `contains`, `has`, `to_entries`, `from_entries`, `with_entries`, `range`, `explode`, `implode`, `toarray`, `first`, `last`, `flatten`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `ascii_downcase`, `ascii_upcase`, `not`, `empty`, `values`
+   - NOT YET: expression-based bracket indices/slice bounds (`.[$k]`, `.[0:length-1]`), string interpolation `"\(...)"`, `def` user functions, SQL-style module imports (`import`/`include`), and the multi-line compile-error message format for undefined names / syntax errors (exit codes match)
+2. **Extend the LSP server** ✅ DONE
+   - `textDocument/hover` — type information on hover
+   - `textDocument/completion` — context-aware completions
+   - `textDocument/rangeFormatting` — range formatting
+   - `textDocument/formatting` — whole-document formatting (existing)
+   - `textDocument/documentSymbol` — outline of named keys with nested children
+   - `textDocument/foldingRange` — objects/arrays (multi-line) and block comments
+   - `textDocument/selectionRange` — nested range chain from token to whole document
+   - `textDocument/didSave`, `didOpen`/`didChange`/`didClose` document sync
+   - Diagnostics with accurate error ranges (structure scanner positions)
+   - FormattingOptions honoured: `tabSize`, `insertSpaces` (tabs), `trimTrailingWhitespace`, `insertFinalNewline`, `endOfLine`
+   - JSONC structure scanner (position-preserving; tolerates comments and trailing commas) used by symbols/folding/selection/diagnostics
+   - NOT YET: JSON Schema validation/completion, color decorators, incremental (range-based) document sync, workspace configuration
+3. **Packaging** ✅ DONE
+   - Debian packaging: `debian/control`, `debian/changelog`, `debian/rules`, `debian/compat`, `debian/copyright` (split packages `jqc`, `jqc-fmt`, `jqc-lsp`)
+   - cargo-deb metadata in `Cargo.toml` `[package.metadata.deb]` — builds a single `jqc_<version>-1_amd64.deb` containing `/usr/bin/jqc` plus `jqc-fmt`/`jqc-lsp` symlinks
+   - GitHub Actions: `.github/workflows/release.yml` — builds and releases on annotated tags
+   - Multi-personality binaries: `jqc`, `jqc-fmt`, `jqc-lsp` via symlinks in Debian packaging
+   - Version output: `jqc --version` prints `jqc-<CARGO_PKG_VERSION>` (matching jq's `jq-1.8.1` format); `jqc-fmt --help` shows the version from `CARGO_PKG_VERSION`
+   - **mise tasks** (`mise.toml`):
+     - Packaging: `package` (both), `package-crate` (`cargo package --offline --allow-dirty` → `target/package/jqc-<version>.crate`), `package-deb` (`cargo deb --offline` → `target/debian/jqc_<version>-1_amd64.deb`), `package-dpkg` (`dpkg-buildpackage -us -uc -b` → split `jqc`, `jqc-fmt`, `jqc-lsp` packages)
+     - Versioning/release: `version` (print version), `bump` (patch|minor|major|X.Y.Z → updates `Cargo.toml`, `Cargo.lock`, `debian/changelog`, `README.md`, `AGENTS.md`), `tag` (annotated `v<version>` tag), `release` (tests → optional bump+commit → tag → push → `gh run list` when `gh` is available)
+     - Granular tests: `test-unit`, `test-integration`, `test-json`, `test-jsonc`, `test-jsonc-cli`, `test-trailing`, `test-yaml`, `test-toml`, `test-cbor`, `test-xml`, `test-flags`, `test-filter`, `test-lsp`, `test-differential`, `test-corpus`; `fetch-corpus` downloads the web corpus
+     - Git helpers: `status`, `diff`, `log`, `commit`, `push`, `tags`
+   - **Scripts** (`scripts/`): `version.sh`, `bump-version.sh`, `tag-release.sh`, `release.sh` (used by the mise tasks, can also be run directly)
+   - `.gitignore` excludes `target/`, `.codegraph/`, `graphify-out/` and Debian build artifacts
+4. **Web corpus** ✅ DONE
+   - `tests/corpus/`: 20 real-world documents downloaded from public repositories (see `tests/corpus/README.md`)
+     - `json/` (7 files): json5 & vscode `package.json`, laravel `composer.json`, GitHub API JSON, MDN BCD `AbortController.json`, vscode `.vscode/tasks.json`, svelte `tsconfig.json`
+     - `jsonc/` (5 files): VS Code `.vscode/settings.json`, `.vscode/launch.json`, `.vscode/extensions.json`, `.devcontainer/devcontainer.json`, devcontainers ubuntu `devcontainer.json` (line/block comments, trailing commas, tabs)
+     - `json5/` (8 files): json5 `package.json5`, json5-tests fixtures (`readme-example`, `valid-whitespace`, `npm-package`), json-server `db.json5`, webpack `data.json5`, adhocore `test.json5` + real-world Chromium `chromium.json5`
+   - `tests/corpus_tests.rs` (12 tests):
+     - JSON: strict parse, round-trip, differential vs `jq` on 7 filters (`.`, `keys`, `type`, `[paths]`, `.. | type`, `to_entries | length`, `keys_unsorted`), `--jsonc`/`--jsonc-trailing` acceptance, formatter content-preservation + idempotence, `jqc-fmt` CLI
+     - JSONC: strict rejection, string-aware comment stripping, `--jsonc`/`--jsonc-trailing` differential vs `jq` on comment-stripped text, `format_jsonc` preserves every comment's text verbatim + idempotence + data preservation, `jqc-fmt` CLI
+     - JSON5: clean rejection (exit 5, `jqc: parse error:` with line/column, no output) in strict/`--jsonc`/`--jsonc-trailing`, formatter rejection, `jq` also rejects
+   - `scripts/fetch-corpus.sh` (mise task `fetch-corpus`) re-downloads the corpus byte-identically
+5. **Offline caveat**: adding new crates (e.g. `saphyr` for exact YAML parity, `clap`, `quick-xml`, `lsp-types`) requires network access to crates.io; the sandbox currently builds offline from the cached registry.
 
 ## Files (key)
 - `AGENTS.md` — this file
 - `Cargo.toml` — package `jqc` v0.1.0
-- `src/main.rs`, `src/cli.rs`, `src/parser.rs`, `src/formatter.rs`, `src/jsonc.rs`, `src/error.rs`, `src/format.rs`, `src/lib.rs`
-- `tests/differential.rs`
+- `src/main.rs`, `src/app.rs`, `src/cli.rs`, `src/parser.rs`, `src/formatter.rs`, `src/jsonc.rs`, `src/jsonc_fmt.rs`, `src/lsp.rs`, `src/error.rs`, `src/format.rs`, `src/lib.rs`
+- `tests/differential.rs`, `tests/trailing_tests.rs`, `tests/jsonc_cli_tests.rs`, `tests/flags_tests.rs`, `tests/lsp_tests.rs`, `tests/corpus_tests.rs`, `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs`
+- `tests/corpus/` — web corpus of real JSON/JSONC/JSON5 documents (`README.md` documents provenance and licenses)
 - `mise.toml` — tool versions + convenience tasks
+- `debian/control`, `debian/changelog`, `debian/rules`, `debian/compat`, `debian/copyright` — Debian packaging
+- `scripts/version.sh` — print the version from `Cargo.toml`
+- `scripts/fetch-corpus.sh` — download/refresh the web corpus in `tests/corpus/`
+- `scripts/bump-version.sh` — bump version in `Cargo.toml`, `Cargo.lock`, `debian/changelog`, `README.md`, `AGENTS.md`
+- `scripts/tag-release.sh` — create annotated tag `v<version>` (optional `--push`)
+- `scripts/release.sh` — test, optional bump+commit, tag, push, `gh` status
+- `.github/workflows/release.yml` — GitHub Actions release on annotated tags
+- `mise.toml` — tool versions, build/test/packaging/version/release/git tasks
 - `Docs/` — project documentation

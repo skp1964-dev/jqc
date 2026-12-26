@@ -498,8 +498,15 @@ pub fn from_xml(input: &str) -> Result<Vec<JsonValue>, String> {
                     let value = element_to_json(node, true);
                     finish_element(&mut stack, &mut out, &mut root_done, value)?;
                 }
-                xmlparser::ElementEnd::Close(..) => {
+                xmlparser::ElementEnd::Close(prefix, local) => {
                     let node = stack.pop().ok_or("failed to parse: unexpected closing tag")?;
+                    let closing = qualified_name(prefix, local);
+                    if closing != node.tag {
+                        return Err(format!(
+                            "failed to parse: expected closing tag for {}",
+                            node.tag
+                        ));
+                    }
                     let value = element_to_json(node, false);
                     finish_element(&mut stack, &mut out, &mut root_done, value)?;
                 }
@@ -520,6 +527,13 @@ pub fn from_xml(input: &str) -> Result<Vec<JsonValue>, String> {
                 push_item(&mut stack, &mut out, &mut root_done, item)?;
             }
         }
+    }
+
+    if let Some(node) = stack.last() {
+        return Err(format!(
+            "failed to parse: expected closing tag for {}",
+            node.tag
+        ));
     }
 
     Ok(out)

@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "A drop-in jq-like JSON processor with JSONC, JSON5 and multi-format (YAML/TOML/CBOR/XML) support."
 license = "MIT"
+repository = "https://github.com/skp1964-dev/jqc"
+readme = "README.md"
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
@@ -11,3 +13,32 @@ serde_yaml = "0.9.34"
 toml = "0.8.23"
 ciborium = "0.2.2"
 xmlparser = "0.13.6"
+serde_json = "1.0"
+
+# Configuration for `cargo deb` (https://github.com/kornelski/cargo-deb).
+# Build with `mise run package-deb` or `cargo deb`.
+[package.metadata.deb]
+name = "jqc"
+maintainer = "jqc Maintainer <jqc-maintainer@example.com>"
+copyright = "2026, jqc Maintainer"
+section = "utils"
+priority = "optional"
+depends = "$auto"
+extended-description = """\
+ jqc is a Rust reimplementation of jq that behaves identically to jq for the
+ same JSON inputs (command syntax, CLI flags, help output, error messages,
+ exit codes, output formatting). Outputs may differ only where the names jq
+ and jqc are referred.
+
+ In addition to strict JSON, jqc safely handles JSONC (JSON with // and
+ /* */ comments) and adds multi-format support (--from/--to for YAML, TOML,
+ CBOR, XML).
+
+ The same executable also provides jqc-fmt (JSON/JSONC formatter) and
+ jqc-lsp (language server), selected by the invocation name.
+"""
+assets = [
+    ["target/release/jqc", "usr/bin/", "755"],
+    { dest = "usr/bin/jqc-fmt", link_name = "jqc" },
+    { dest = "usr/bin/jqc-lsp", link_name = "jqc" },
+]

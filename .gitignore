@@ -1,2 +1,17 @@
 /target
 .codegraph/
+graphify-out/
+
+# Debian packaging build artifacts
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/jqc/
+/debian/jqc-fmt/
+/debian/jqc-lsp/
+/debian/tmp/
+/debian/*.substvars
+*.deb
+*.ddeb
+*.changes
+*.buildinfo

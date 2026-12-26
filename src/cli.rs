@@ -1,5 +1,7 @@
 use std::io::Read;
 
+use crate::parser::{JsonValue, Parser};
+
 // ── CLI ────────────────────────────────────────────────────────────────────
 
 // ── Authoritative jq help text (version 1.8.1) ─────────────────────────────
@@ -80,15 +82,51 @@ pub struct Options {
     pub slurp: bool,
     pub compact_output: bool,
     pub raw_output: bool,
+    pub join_output: bool,
+    pub raw_output0: bool,
     pub ascii_output: bool,
     pub sort_keys: bool,
     pub jsonc: bool,
+    pub jsonc_trailing: bool,
+    pub stream: bool,
     pub from: Option<String>,
     pub to: Option<String>,
     pub help_cmd: bool,
     pub help_topic: Option<String>,
     pub filter: Option<String>,
     pub files: Vec<String>,
+    /// Variables set by `--arg`/`--argjson`/`--slurpfile`/`--rawfile`.
+    /// Not yet referenced by the (identity) filter, but validated and stored
+    /// for future filter support.
+    pub vars: Vec<(String, JsonValue)>,
+    /// `-e` / `--exit-status`
+    pub exit_status: bool,
+    /// `--indent n` (default 2; unused when `use_tabs` is true)
+    pub indent: usize,
+    /// `--tab` or `--indent -1`
+    pub use_tabs: bool,
+    /// `-f` / `--from-file` filter files (read and concatenated)
+    pub filter_files: Vec<String>,
+    /// `-L` / `--library-path` directories (accepted; modules not loaded)
+    pub library_paths: Vec<String>,
+    /// `--unbuffered`
+    pub unbuffered: bool,
+    /// `--args` / `--jsonargs` mode
+    pub args_mode: bool,
+    /// `--jsonargs` (parse positional args as JSON)
+    pub jsonargs: bool,
+    /// Positional arguments collected for `$ARGS.positional`
+    pub positional: Vec<JsonValue>,
+    /// `--build-configuration`
+    pub build_configuration: bool,
+    /// `--seq` (RFC 7464 JSON text sequences)
+    pub seq: bool,
+    /// `--stream-errors` (implies `--stream`)
+    pub stream_errors: bool,
+    /// `-C` / `-M` color output (false by default, like jq when not a TTY)
+    pub color: bool,
+    /// `-M` (monochrome output; takes precedence over `-C` regardless of order)
+    pub monochrome: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -100,15 +138,34 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         slurp: false,
         compact_output: false,
         raw_output: false,
+        join_output: false,
+        raw_output0: false,
         ascii_output: false,
         sort_keys: false,
         jsonc: false,
+        jsonc_trailing: false,
+        stream: false,
         from: None,
         to: None,
         help_cmd: false,
         help_topic: None,
         filter: None,
         files: Vec::new(),
+        vars: Vec::new(),
+        exit_status: false,
+        indent: 2,
+        use_tabs: false,
+        filter_files: Vec::new(),
+        library_paths: Vec::new(),
+        unbuffered: false,
+        args_mode: false,
+        jsonargs: false,
+        positional: Vec::new(),
+        build_configuration: false,
+        seq: false,
+        stream_errors: false,
+        color: false,
+        monochrome: false,
     };
 
     let mut i = 1;
@@ -135,6 +192,14 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         } else if arg == "-r" || arg == "--raw-output" {
             opts.raw_output = true;
             i += 1;
+        } else if arg == "-j" || arg == "--join-output" {
+            opts.raw_output = true;
+            opts.join_output = true;
+            i += 1;
+        } else if arg == "--raw-output0" {
+            opts.raw_output = true;
+            opts.raw_output0 = true;
+            i += 1;
         } else if arg == "-a" || arg == "--ascii-output" {
             opts.ascii_output = true;
             i += 1;
@@ -144,6 +209,119 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         } else if arg == "--jsonc" || arg == "--strip-comments" {
             opts.jsonc = true;
             i += 1;
+        } else if arg == "--jsonc-trailing" {
+            opts.jsonc = true;
+            opts.jsonc_trailing = true;
+            i += 1;
+        } else if arg == "--stream" {
+            opts.stream = true;
+            i += 1;
+        } else if arg == "-e" || arg == "--exit-status" {
+            opts.exit_status = true;
+            i += 1;
+        } else if arg == "--tab" {
+            opts.use_tabs = true;
+            opts.indent = 1;
+            i += 1;
+        } else if arg == "--indent" {
+            if i + 1 >= args.len() {
+                return Err("jqc: --indent takes one parameter\nUse jqc --help for help with command-line options,\nor see the jqc manpage, or online docs  at https://jqlang.org".to_string());
+            }
+            match args[i + 1].parse::<i32>() {
+                Ok(-1) => {
+                    opts.use_tabs = true;
+                    opts.indent = 1;
+                }
+                Ok(n) if (0..=7).contains(&n) => {
+                    opts.indent = n as usize;
+                    opts.use_tabs = false;
+                }
+                _ => {
+                    return Err("jqc: --indent takes a number between -1 and 7\nUse jqc --help for help with command-line options,\nor see the jqc manpage, or online docs  at https://jqlang.org".to_string());
+                }
+            }
+            i += 2;
+        } else if arg == "-f" || arg == "--from-file" {
+            if i + 1 >= args.len() {
+                return Err(JQ_HELP.to_string());
+            }
+            opts.filter_files.push(args[i + 1].clone());
+            i += 2;
+        } else if arg == "-L" || arg == "--library-path" {
+            if i + 1 >= args.len() {
+                return Err("-L takes a parameter: (e.g. -L /search/path or -L/search/path)\nUse jqc --help for help with command-line options,\nor see the jqc manpage, or online docs  at https://jqlang.org".to_string());
+            }
+            opts.library_paths.push(args[i + 1].clone());
+            i += 2;
+        } else if arg == "--unbuffered" {
+            opts.unbuffered = true;
+            i += 1;
+        } else if arg == "--args" {
+            opts.args_mode = true;
+            opts.jsonargs = false;
+            i += 1;
+        } else if arg == "--jsonargs" {
+            opts.args_mode = true;
+            opts.jsonargs = true;
+            i += 1;
+        } else if arg == "--build-configuration" {
+            opts.build_configuration = true;
+            i += 1;
+        } else if arg == "--seq" {
+            opts.seq = true;
+            i += 1;
+        } else if arg == "--stream-errors" {
+            opts.stream_errors = true;
+            opts.stream = true;
+            i += 1;
+        } else if arg == "-C" || arg == "--color-output" {
+            opts.color = true;
+            i += 1;
+        } else if arg == "-M" || arg == "--monochrome-output" {
+            opts.monochrome = true;
+            i += 1;
+        } else if arg == "--arg" {
+            if i + 2 >= args.len() {
+                return Err("jqc: --arg takes two parameters (e.g. --arg varname value)".to_string());
+            }
+            let name = args[i + 1].clone();
+            let value = args[i + 2].clone();
+            opts.vars.push((name, JsonValue::String(value)));
+            i += 3;
+        } else if arg == "--argjson" {
+            if i + 2 >= args.len() {
+                return Err("jqc: --argjson takes two parameters (e.g. --argjson varname value)".to_string());
+            }
+            let name = args[i + 1].clone();
+            let value = args[i + 2].clone();
+            let parsed = Parser::new(&value)
+                .parse()
+                .map_err(|_| "jqc: invalid JSON text passed to --argjson".to_string())?;
+            opts.vars.push((name, parsed));
+            i += 3;
+        } else if arg == "--slurpfile" {
+            if i + 2 >= args.len() {
+                return Err("jqc: --slurpfile takes two parameters (e.g. --slurpfile varname file)".to_string());
+            }
+            let name = args[i + 1].clone();
+            let file = args[i + 2].clone();
+            let content = std::fs::read_to_string(&file)
+                .map_err(|e| format!("jqc: Bad JSON in --slurpfile {name} {file}: {e}"))?;
+            let parsed = Parser::new(&content)
+                .parse_sequence()
+                .map_err(|e| format!("jqc: parse error: {e}"))?;
+            opts.vars.push((name, JsonValue::Array(parsed)));
+            i += 3;
+        } else if arg == "--rawfile" {
+            if i + 2 >= args.len() {
+                return Err("jqc: --rawfile takes two parameters (e.g. --rawfile varname file)".to_string());
+            }
+            let name = args[i + 1].clone();
+            let file = args[i + 2].clone();
+            let content = std::fs::read_to_string(&file)
+                .map_err(|e| format!("jqc: Bad JSON in --rawfile {name} {file}: {e}"))?;
+            opts.vars.push((name, JsonValue::String(content)));
+            i += 3;
         } else if arg == "--from" {
             if i + 1 >= args.len() {
                 return Err("jqc: error: --from requires a format".to_string());
@@ -159,21 +337,102 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         } else if arg == "--" {
             i += 1;
             while i < args.len() {
-                opts.files.push(args[i].clone());
+                if opts.args_mode && (opts.filter.is_some() || !opts.filter_files.is_empty()) {
+                    if opts.jsonargs {
+                        let parsed = Parser::new(&args[i])
+                            .parse()
+                            .map_err(|_| "jqc: invalid JSON text passed to --jsonargs".to_string())?;
+                        opts.positional.push(parsed);
+                    } else {
+                        opts.positional.push(JsonValue::String(args[i].clone()));
+                    }
+                } else {
+                    opts.files.push(args[i].clone());
+                }
                 i += 1;
             }
-        } else if arg.starts_with('-') && arg.len() > 1 {
-            return Err(format!("jqc: error: unknown option {}", arg));
+        } else if arg.len() > 1
+            && arg.starts_with('-')
+            && !arg.starts_with("--")
+            && arg
+                .chars()
+                .nth(1)
+                .is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            // Short option cluster (`-nc`, `-rS`, ...): process each character
+            // in turn, like jq does.  Unknown characters are reported
+            // individually (`Unknown option -x`).
+            let cluster: Vec<char> = arg.chars().skip(1).collect();
+            let mut ci = 0;
+            while ci < cluster.len() {
+                match cluster[ci] {
+                    'h' => opts.help = true,
+                    'V' => opts.version = true,
+                    'n' => opts.null_input = true,
+                    'R' => opts.raw_input = true,
+                    's' => opts.slurp = true,
+                    'c' => opts.compact_output = true,
+                    'r' => opts.raw_output = true,
+                    'j' => {
+                        opts.raw_output = true;
+                        opts.join_output = true;
+                    }
+                    'a' => opts.ascii_output = true,
+                    'S' => opts.sort_keys = true,
+                    'e' => opts.exit_status = true,
+                    'C' => opts.color = true,
+                    'M' => opts.monochrome = true,
+                    'f' => {
+                        if i + 1 >= args.len() {
+                            return Err(JQ_HELP.to_string());
+                        }
+                        opts.filter_files.push(args[i + 1].clone());
+                        i += 1;
+                    }
+                    'L' => {
+                        if i + 1 >= args.len() {
+                            return Err("-L takes a parameter: (e.g. -L /search/path or -L/search/path)\nUse jqc --help for help with command-line options,\nor see the jqc manpage, or online docs  at https://jqlang.org".to_string());
+                        }
+                        opts.library_paths.push(args[i + 1].clone());
+                        i += 1;
+                    }
+                    other => {
+                        return Err(format!(
+                            "jqc: Unknown option -{other}\nUse jqc --help for help with command-line options,\nor see the jqc manpage, or online docs  at https://jqlang.org"
+                        ));
+                    }
+                }
+                ci += 1;
+            }
+            i += 1;
+        } else if is_option(arg) {
+            return Err(format!(
+                "jqc: Unknown option {arg}\nUse jqc --help for help with command-line options,\nor see the jqc manpage, or online docs  at https://jqlang.org"
+            ));
         } else {
-            if opts.filter.is_none() && arg == "help" {
+            if opts.filter.is_none() && opts.filter_files.is_empty() && arg == "help" {
                 opts.help_cmd = true;
                 i += 1;
                 if i < args.len() && !args[i].starts_with('-') {
                     opts.help_topic = Some(args[i].clone());
                     i += 1;
                 }
+            } else if opts.args_mode
+                && (opts.filter.is_some() || !opts.filter_files.is_empty())
+            {
+                // `--args`/`--jsonargs`: remaining arguments are positional
+                // values for `$ARGS.positional`.
+                if opts.jsonargs {
+                    let parsed = Parser::new(arg)
+                        .parse()
+                        .map_err(|_| "jqc: invalid JSON text passed to --jsonargs".to_string())?;
+                    opts.positional.push(parsed);
+                } else {
+                    opts.positional.push(JsonValue::String(arg.clone()));
+                }
+                i += 1;
             } else {
-                if opts.filter.is_none() {
+                if opts.filter.is_none() && opts.filter_files.is_empty() {
                     opts.filter = Some(arg.clone());
                 } else {
                     opts.files.push(arg.clone());
@@ -184,6 +443,21 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     }
 
     Ok(opts)
+}
+
+/// True if `arg` looks like an option rather than a jq filter.
+///
+/// Matches jq's rule: `-` followed by an ASCII letter (or a second `-` for
+/// long options) is an option.  Anything else (e.g. `-5`, `-.foo`, `-$x`, `-`)
+/// is treated as the filter so negative numbers and expressions starting with
+/// `-` work without escaping.
+fn is_option(arg: &str) -> bool {
+    arg.len() > 1
+        && arg.starts_with('-')
+        && arg
+            .chars()
+            .nth(1)
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '-')
 }
 
 pub fn read_stdin_bytes() -> Vec<u8> {

@@ -48,6 +48,8 @@ pub fn strip_jsonc_comments(input: &str) -> String {
             }
             if i + 1 < n {
                 i += 2; // skip */
+            } else {
+                i = n; // unterminated block comment: consume to EOF
             }
             continue;
         }

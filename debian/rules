@@ -1,0 +1,15 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --offline
+
+override_dh_auto_install:
+	install -d debian/jqc/usr/bin
+	install -m 755 target/release/jqc debian/jqc/usr/bin/jqc
+	install -d debian/jqc-fmt/usr/bin
+	ln -sf jqc debian/jqc-fmt/usr/bin/jqc-fmt
+	install -d debian/jqc-lsp/usr/bin
+	ln -sf jqc debian/jqc-lsp/usr/bin/jqc-lsp

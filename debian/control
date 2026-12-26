@@ -1,0 +1,39 @@
+Source: jqc
+Section: utils
+Priority: optional
+Maintainer: jqc Maintainer <jqc-maintainer@example.com>
+Build-Depends: debhelper (>= 10), rustc (>= 1.70), cargo (>= 1.70)
+Standards-Version: 4.6.0
+Homepage: https://github.com/skp1964-dev/jqc
+
+Package: jqc
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: jq-compatible JSON processor with JSONC and multi-format support
+ jqc is a Rust reimplementation of jq that behaves identically to jq for the
+ same JSON inputs (command syntax, CLI flags, help output, error messages,
+ exit codes, output formatting). Outputs may differ only where the names jq
+ and jqc are referred.
+ .
+ In addition to strict JSON, jqc safely handles JSONC (JSON with // and
+ /* */ comments) and adds multi-format support (--from/--to for YAML, TOML,
+ CBOR, XML).
+
+Package: jqc-fmt
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, jqc (= ${binary:Version})
+Description: JSON/JSONC formatter (comment-preserving)
+ jqc-fmt is a JSON/JSONC formatter that preserves comment text and
+ re-indents comments to match the surrounding structure. It is invoked
+ as a symlink or wrapper to the jqc binary, which selects its behaviour
+ based on the invocation name.
+
+Package: jqc-lsp
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, jqc (= ${binary:Version})
+Description: JSON/JSONC language server
+ jqc-lsp is a minimal JSON/JSONC language server over stdio that implements
+ the Language Server Protocol (LSP) for editor integration (VS Code, Zed,
+ Helix). It provides document sync, diagnostics, formatting, hover, and
+ completion. It is invoked as a symlink or wrapper to the jqc binary, which
+ selects its behaviour based on the invocation name.

@@ -56,21 +56,46 @@ echo '{"t":"a","c":["hi"]}' | cargo run --quiet -- --to xml .
 - Error messages / exit codes: identical except `jq:`/`jqc:` prefix.
 - XML/CBOR/TOML/YAML vs `jaq`: match where the reference crates agree.
 
-Run `cargo test` (25 unit tests + 8 differential integration tests; the integration
-tests are skipped when the `jaq` reference binary is absent).
+Run `cargo test` (228 tests: 61 unit tests + 167 integration tests; the integration
+suites that compare against `jq`/`jaq` are skipped when those reference binaries are absent).
+
+### Web corpus regression suite
+
+`tests/corpus/` holds real-world documents collected from the web (7 strict JSON,
+5 JSONC, 8 JSON5), and `tests/corpus_tests.rs` runs them through the parser,
+formatter, CLI and the `jqc-fmt` personality:
+
+- **JSON**: byte-identical output to `jq` on several filters, round-trip, formatter
+  content preservation and idempotence.
+- **JSONC**: `--jsonc` / `--jsonc-trailing` output matches `jq` on the
+  comment-stripped document; `jqc-fmt` preserves every comment's text verbatim and
+  is idempotent.
+- **JSON5**: clean rejection (exit 5, parse error with line/column), never a panic.
+
+Re-download the corpus with `mise run fetch-corpus` (or `scripts/fetch-corpus.sh`).
+Provenance and licenses are listed in `tests/corpus/README.md`.
 
 ## Project layout
 
 - `Cargo.toml` — package `jqc` v0.1.0, edition 2024
-- `src/main.rs` — entry point, `run()`/`main()`, unit tests
+- `src/main.rs` — entry point; selects the personality (`jqc`, `jqc-fmt`, `jqc-lsp`) from `argv[0]`
+- `src/app.rs` — `run_jq()`, `run_fmt()`, `run_lsp_entry()`
 - `src/cli.rs` — `Options`, `parse_args()`, `JQ_HELP`
 - `src/parser.rs` — `CharReader`, `JsonValue`, `Parser` (port of jq's `jv_parse.c`)
+- `src/filter.rs` — jq filter lexer/parser/AST
+- `src/filter_eval.rs` — filter evaluator and builtins
 - `src/formatter.rs` — jq-compatible pretty printing
 - `src/jsonc.rs` — string-aware JSONC comment stripping
+- `src/jsonc_fmt.rs` — comment-preserving JSONC formatter
+- `src/lsp.rs` — JSON/JSONC language server (hover, completion, formatting, symbols, folding, selection)
+- `src/help.rs` — online manual / user guide
 - `src/error.rs` — exit codes
 - `src/format.rs` — `Format` enum and YAML/TOML/CBOR/XML conversions
 - `src/lib.rs` — lib crate root
-- `tests/differential.rs` — integration tests against `jq` and `jaq`
+- `tests/` — integration test suites (differential, filters, flags, LSP, formats, corpus)
+- `tests/corpus/` — real-world JSON/JSONC/JSON5 web corpus (see its `README.md`)
+- `mise.toml`, `scripts/` — build/test/package/version/release convenience tasks
+- `debian/`, `.github/workflows/release.yml` — Debian packaging and GitHub release workflow
 - `AGENTS.md` — prioritised requirements and implementation plan
 
 ## Requirements
