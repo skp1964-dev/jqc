@@ -15,10 +15,20 @@ pub fn to_f64(v: &JsonValue) -> Option<f64> {
     match v { JsonValue::Number(s) => s.parse::<f64>().ok(), _ => None }
 }
 
+/// Part of a string literal: either literal text or an interpolated
+/// expression's raw source (`"\(...)"`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum StrPart {
+    Lit(String),
+    Expr(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
     Ident(String), Dot, DDot, Pipe, Comma, Colon, Semi, LBracket, RBracket,
     LBrace, RBrace, LParen, RParen, Dollar(String), Str(String),
+    /// String literal containing at least one `\(...)` interpolation.
+    Interp(Vec<StrPart>),
     Num(String), Plus, Minus, Star, Slash, Percent, EqEq, NotEq, Lt,
     Le, Gt, Ge, And, Or, Not, Alt, If, Then, Else, Elif, End, As,
     Question, Eof,
@@ -51,8 +61,18 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                 toks.push(Tok::Dollar(name)); i = j;
             }
             '"' => {
-                let (s,next)=scan_filter_string(&chars,i)?;
-                toks.push(Tok::Str(s)); i = next;
+                let (parts, next) = scan_filter_string(&chars, i)?;
+                if parts.iter().all(|p| matches!(p, StrPart::Lit(_))) {
+                    // Plain string: concatenate the literal parts.
+                    let s: String = parts
+                        .into_iter()
+                        .map(|p| match p { StrPart::Lit(s) => s, StrPart::Expr(_) => unreachable!() })
+                        .collect();
+                    toks.push(Tok::Str(s));
+                } else {
+                    toks.push(Tok::Interp(parts));
+                }
+                i = next;
             }
             '0'..='9' => {
                 let mut j=i;
@@ -103,24 +123,82 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
     toks.push(Tok::Eof); Ok(toks)
 }
 
-fn scan_filter_string(chars:&[char], start:usize)->Result<(String,usize),String>{
-    let n=chars.len(); let mut i=start+1; let mut out=String::new();
-    while i<n {
-        match chars[i]{
-            '"'=>return Ok((out,i+1)),
-            '\\'=>{ i+=1; if i>=n { return Err("unfinished string".into()); }
-                match chars[i]{'"'=>out.push('"'),'\\'=>out.push('\\'),'/'=>out.push('/'),
-                    'b'=>out.push('\u{8}'),'f'=>out.push('\u{c}'),'n'=>out.push('\n'),
-                    'r'=>out.push('\r'),'t'=>out.push('\t'),'u'=>{
-                        if i+4>=n { return Err("invalid \\u".into()); }
-                        let hex: String = chars[i+1..i+5].iter().collect();
-                        let cp = u32::from_str_radix(&hex,16).map_err(|_|"invalid \\u".to_string())?;
-                        if let Some(ch)=char::from_u32(cp){ out.push(ch);} i+=4;}
-                    other=>return Err(format!("invalid escape \\{other}")),
+/// Scan a string literal starting at the opening quote.
+/// Returns the string's parts (literal text and `\(...)` expression sources)
+/// and the index just past the closing quote.
+fn scan_filter_string(chars: &[char], start: usize) -> Result<(Vec<StrPart>, usize), String> {
+    let n = chars.len();
+    let mut i = start + 1; // skip opening quote
+    let mut parts: Vec<StrPart> = Vec::new();
+    let mut lit = String::new();
+
+    while i < n {
+        match chars[i] {
+            '"' => {
+                if !lit.is_empty() || parts.is_empty() {
+                    parts.push(StrPart::Lit(lit));
                 }
-                i+=1;
+                return Ok((parts, i + 1));
             }
-            c=>{ out.push(c); i+=1; }
+            '\\' => {
+                i += 1;
+                if i >= n { return Err("unfinished string".into()); }
+                match chars[i] {
+                    '"' => { lit.push('"'); i += 1; }
+                    '\\' => { lit.push('\\'); i += 1; }
+                    '/' => { lit.push('/'); i += 1; }
+                    'b' => { lit.push('\u{8}'); i += 1; }
+                    'f' => { lit.push('\u{c}'); i += 1; }
+                    'n' => { lit.push('\n'); i += 1; }
+                    'r' => { lit.push('\r'); i += 1; }
+                    't' => { lit.push('\t'); i += 1; }
+                    'u' => {
+                        if i + 4 >= n { return Err("invalid \\u".into()); }
+                        let hex: String = chars[i+1..i+5].iter().collect();
+                        let cp = u32::from_str_radix(&hex, 16).map_err(|_| "invalid \\u".to_string())?;
+                        if let Some(ch) = char::from_u32(cp) { lit.push(ch); }
+                        i += 5;
+                    }
+                    '(' => {
+                        // String interpolation: scan a balanced `(...)`,
+                        // skipping quoted strings inside the expression.
+                        i += 1;
+                        let expr_start = i;
+                        let mut depth = 1usize;
+                        let mut in_str = false;
+                        while i < n && depth > 0 {
+                            let c = chars[i];
+                            if in_str {
+                                if c == '\\' { i += 2; continue; }
+                                if c == '"' { in_str = false; }
+                                i += 1;
+                                continue;
+                            }
+                            match c {
+                                '"' => { in_str = true; i += 1; }
+                                '(' => { depth += 1; i += 1; }
+                                ')' => {
+                                    depth -= 1;
+                                    if depth == 0 { break; }
+                                    i += 1;
+                                }
+                                _ => i += 1,
+                            }
+                        }
+                        if depth != 0 {
+                            return Err("unterminated string interpolation".into());
+                        }
+                        let raw: String = chars[expr_start..i].iter().collect();
+                        if !lit.is_empty() {
+                            parts.push(StrPart::Lit(std::mem::take(&mut lit)));
+                        }
+                        parts.push(StrPart::Expr(raw));
+                        i += 1; // skip closing ')'
+                    }
+                    other => return Err(format!("invalid escape \\{other}")),
+                }
+            }
+            c => { lit.push(c); i += 1; }
         }
     }
     Err("unfinished string".into())
@@ -144,6 +222,13 @@ pub enum Step {
     Slice(Option<JsonValue>, Option<JsonValue>),
 }
 
+/// Part of a string interpolation expression.
+#[derive(Debug, Clone)]
+pub enum InterpPart {
+    Lit(String),
+    Expr(Expr),
+}
+
 #[derive(Debug, Clone)]
 pub enum Expr {
     Identity, Path(Vec<Step>), Literal(JsonValue), Var(String),
@@ -161,6 +246,21 @@ pub enum Expr {
     Reduce(Box<Expr>, String, Box<Expr>, Box<Expr>),
     /// `try body catch handler` — handler receives the error message as input.
     TryCatch(Box<Expr>, Option<Box<Expr>>),
+    /// `base[key]` where `key` is an arbitrary filter expression
+    /// (e.g. `.[$k]`, `.a[.i]`).
+    Index(Box<Expr>, Box<Expr>),
+    /// `base[start:end]` where the bounds are arbitrary filter expressions
+    /// (e.g. `.[0:length-1]`).
+    Slice(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
+    /// String interpolation: `"text \(expr) more"`.
+    Interp(Vec<InterpPart>),
+    /// `def name(params): body; rest`.
+    Def {
+        name: String,
+        params: Vec<String>,
+        body: Box<Expr>,
+        rest: Box<Expr>,
+    },
 }
 
 // Parser
@@ -199,6 +299,40 @@ impl Parser {
         Ok(e)
     }
     fn parse_pipe(&mut self) -> Result<Expr, String> {
+        // `def name[(params)]: body; rest` (allowed at the start of any pipe
+        // stage, e.g. `. as $x | def f: $x; f`).
+        if self.at_ident("def") {
+            self.advance();
+            let name = match self.advance() {
+                Tok::Ident(name) => name,
+                _ => return Err("expected function name after `def`".into()),
+            };
+            let mut params = Vec::new();
+            if self.peek() == &Tok::LParen {
+                self.advance();
+                loop {
+                    match self.advance() {
+                        Tok::Ident(p) => params.push(p),
+                        _ => return Err("expected parameter name in `def`".into()),
+                    }
+                    match self.peek() {
+                        Tok::Semi => { self.advance(); }
+                        Tok::RParen => { self.advance(); break; }
+                        _ => return Err("expected `;` or `)` in parameter list".into()),
+                    }
+                }
+            }
+            self.expect(Tok::Colon)?;
+            let body = self.parse_comma()?;
+            self.expect(Tok::Semi)?;
+            let rest = self.parse_comma()?;
+            return Ok(Expr::Def {
+                name,
+                params,
+                body: Box::new(body),
+                rest: Box::new(rest),
+            });
+        }
         let mut segments: Vec<Expr> = vec![self.parse_alt()?];
         loop {
             if self.peek() == &Tok::As {
@@ -328,52 +462,85 @@ impl Parser {
         }
         Ok(e)
     }
-    fn parse_bracket_access(&mut self, e: Expr) -> Result<Expr, String> {
+    /// Parse the content of a `[...]` access, which may be:
+    /// `[]` (iterate), `[k]`, `[k1, k2]`, `[a:b]`, `[:b]`, `[a:]`, where the
+    /// keys and slice bounds are arbitrary filter expressions.
+    fn parse_bracket_access(&mut self, base: Expr) -> Result<Expr, String> {
         if self.peek()==&Tok::RBracket { self.advance();
-            return Ok(append_step(e, Step::Iterate)); }
+            return Ok(append_step(base, Step::Iterate)); }
         // Slice with omitted start: [:end]
         if self.peek()==&Tok::Colon {
             self.advance();
             if self.peek()==&Tok::RBracket {
                 return Err("syntax error".to_string());
             }
-            let end = self.parse_literal_value()?;
+            let end = self.parse_pipe()?;
             if self.peek()==&Tok::RBracket { self.advance(); } else { return Err("expected `]`".to_string()); }
-            return Ok(append_step(e, Step::Slice(None, Some(end))));
+            return Ok(self.make_slice_access(base, None, Some(end)));
         }
-        let mut values=Vec::new();
-        loop { values.push(self.parse_literal_value()?);
-            match self.peek() {
-                Tok::Colon => {
-                    if values.len() != 1 { return Err("syntax error".to_string()); }
-                    self.advance();
-                    let start = values.remove(0);
-                    if self.peek()==&Tok::RBracket {
-                        self.advance();
-                        return Ok(append_step(e, Step::Slice(Some(start), None)));
-                    }
-                    let end = self.parse_literal_value()?;
-                    if self.peek()==&Tok::RBracket { self.advance(); } else { return Err("expected `]`".to_string()); }
-                    return Ok(append_step(e, Step::Slice(Some(start), Some(end))));
-                }
-                Tok::Comma=>{self.advance();}
-                Tok::RBracket=>{self.advance(); break;}
-                _=>return Err("expected `]`".to_string()),
-            }
+        let first = self.parse_pipe()?;
+        if self.peek()==&Tok::Colon {
+            self.advance();
+            let end = if self.peek()==&Tok::RBracket { None } else { Some(self.parse_pipe()?) };
+            if self.peek()==&Tok::RBracket { self.advance(); } else { return Err("expected `]`".to_string()); }
+            return Ok(self.make_slice_access(base, Some(first), end));
         }
-        if values.len()==1 { Ok(append_step(e, Step::Index(values.remove(0)))) }
-        else { Ok(append_step(e, Step::Indices(values))) }
+        let mut exprs = vec![first];
+        while self.peek()==&Tok::Comma {
+            self.advance();
+            exprs.push(self.parse_pipe()?);
+        }
+        if self.peek()!=&Tok::RBracket { return Err("expected `]`".to_string()); }
+        self.advance();
+        self.make_index_access(base, exprs)
     }
-    fn parse_literal_value(&mut self)->Result<JsonValue,String> {
-        match self.advance() {
-            Tok::Str(s)=>Ok(JsonValue::String(s)),
-            Tok::Num(s)=>literal_from_num(&s),
-            Tok::Minus => match self.advance() {
-                Tok::Num(s) => Ok(JsonValue::Number(format!("-{s}"))),
-                _ => Err("expected number after `-`".into()),
-            },
-            _=>Err("expected literal".into()),
+
+    /// Build `base[k]` (or `base[k1, k2]`): literal keys stay as `Step`s so
+    /// `path()`/`del()` keep working; dynamic keys become `Expr::Index`.
+    fn make_index_access(&self, base: Expr, exprs: Vec<Expr>) -> Result<Expr, String> {
+        let literal: Option<Vec<JsonValue>> = exprs.iter().map(literal_expr_value).collect();
+        if let Some(values) = literal {
+            return Ok(if values.len() == 1 {
+                append_step(base, Step::Index(values.into_iter().next().unwrap()))
+            } else {
+                append_step(base, Step::Indices(values))
+            });
         }
+        let mut combined: Option<Expr> = None;
+        for key in exprs {
+            let access = Expr::Index(Box::new(base.clone()), Box::new(key));
+            combined = Some(match combined {
+                None => access,
+                Some(prev) => Expr::Comma(Box::new(prev), Box::new(access)),
+            });
+        }
+        Ok(combined.unwrap_or(Expr::Identity))
+    }
+
+    /// Build `base[a:b]`: literal bounds stay as `Step::Slice`; dynamic bounds
+    /// become `Expr::Slice`.
+    fn make_slice_access(
+        &self,
+        base: Expr,
+        start: Option<Expr>,
+        end: Option<Expr>,
+    ) -> Expr {
+        let lit_start = match &start {
+            None => Some(None),
+            Some(e) => literal_expr_value(e).map(Some),
+        };
+        let lit_end = match &end {
+            None => Some(None),
+            Some(e) => literal_expr_value(e).map(Some),
+        };
+        if let (Some(s), Some(t)) = (lit_start, lit_end) {
+            return append_step(base, Step::Slice(s, t));
+        }
+        Expr::Slice(
+            Box::new(base),
+            start.map(Box::new),
+            end.map(Box::new),
+        )
     }
     fn parse_primary(&mut self) -> Result<Expr, String> {
         match self.peek().clone() {
@@ -410,6 +577,20 @@ impl Parser {
                 Ok(Expr::Literal(literal_from_num(&s)?)) }
             Tok::Str(s) => { self.advance();
                 Ok(Expr::Literal(JsonValue::String(s))) }
+            Tok::Interp(parts) => {
+                self.advance();
+                let mut out = Vec::with_capacity(parts.len());
+                for part in parts {
+                    match part {
+                        StrPart::Lit(s) => out.push(InterpPart::Lit(s)),
+                        StrPart::Expr(src) => {
+                            let e = parse_filter(&src)?;
+                            out.push(InterpPart::Expr(e));
+                        }
+                    }
+                }
+                Ok(Expr::Interp(out))
+            }
             Tok::LParen => { self.advance(); let e=self.parse_comma()?;
                 self.expect(Tok::RParen)?; Ok(e) }
             Tok::LBracket => { self.advance(); let mut items=Vec::new();
@@ -519,6 +700,24 @@ impl Parser {
             Tok::End => { self.advance(); Ok(Expr::Literal(JsonValue::Null)) }
             _ => Err("expected `elif`, `else`, or `end`".to_string()),
         }
+    }
+}
+
+/// If `e` is a literal (including negative numbers like `-1`), return its value.
+fn literal_expr_value(e: &Expr) -> Option<JsonValue> {
+    match e {
+        Expr::Literal(v) => Some(v.clone()),
+        Expr::Unop(UnOp::Neg, inner) => match literal_expr_value(inner) {
+            Some(JsonValue::Number(n)) => {
+                let neg = match n.strip_prefix('-') {
+                    Some(rest) => rest.to_string(),
+                    None => format!("-{n}"),
+                };
+                Some(JsonValue::Number(neg))
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 

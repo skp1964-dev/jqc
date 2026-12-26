@@ -10,11 +10,32 @@
 //!
 //! Installation/packaging creates `jqc-fmt` and `jqc-lsp` as symlinks or
 //! wrappers that point at the same binary.
+//!
+//! Every personality also accepts the editor integration subcommands
+//! `install-editor`, `uninstall-editor` and `editor-status` (see
+//! `jqc::editor`).
 
 use std::path::Path;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+
+    // Editor integration management is available from every personality
+    // (`jqc`, `jqc-fmt`, `jqc-lsp`) regardless of the invocation name.
+    let sub_args = args.get(2..).unwrap_or(&[]);
+    let editor_code = match args.get(1).map(|s| s.as_str()) {
+        Some("install-editor") | Some("--install-editor") => {
+            Some(jqc::editor::run_install(sub_args))
+        }
+        Some("uninstall-editor") | Some("--uninstall-editor") => {
+            Some(jqc::editor::run_uninstall(sub_args))
+        }
+        Some("editor-status") => Some(jqc::editor::run_status(sub_args)),
+        _ => None,
+    };
+    if let Some(code) = editor_code {
+        std::process::exit(code);
+    }
 
     // Determine the personality from the program invocation name.
     let invocation = args

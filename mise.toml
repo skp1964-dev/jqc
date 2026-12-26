@@ -131,6 +131,19 @@ description = "Run the differential tests against the reference binaries (jq/jaq
 run = "cargo test --test corpus_tests"
 description = "Run the web-corpus regression tests (real-world JSON/JSONC/JSON5 documents)"
 
+[tasks.test-editors]
+run = "scripts/test-editors.sh"
+description = "Test the editor integrations (VS Code extension headless + Helix health check + config validation)"
+depends = ["test-editor-install"]
+
+[tasks.test-editor-install]
+run = "cargo test --test editor_install_tests"
+description = "Run the install-editor / uninstall-editor / editor-status CLI integration tests"
+
+[tasks.test-tutorial]
+run = "scripts/test-tutorial.sh"
+description = "Extract and execute every shell block from TUTORIAL.md to verify the snippets"
+
 [tasks.fetch-corpus]
 run = "scripts/fetch-corpus.sh"
 description = "Download/refresh the web corpus in tests/corpus/ (requires network)"
@@ -155,6 +168,10 @@ depends = ["install"]
 [tasks.package-dpkg]
 run = "dpkg-buildpackage -us -uc -b"
 description = "Build split Debian packages (jqc, jqc-fmt, jqc-lsp) via debian/ with dpkg-buildpackage"
+
+[tasks.install-local]
+run = "scripts/install-local.sh"
+description = "Install jqc + jqc-fmt/jqc-lsp symlinks into ~/.local/bin (on PATH)"
 
 # ── Versioning and release ─────────────────────────────────────────────────
 

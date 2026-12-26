@@ -9,6 +9,15 @@ In addition to strict JSON, `jqc` safely handles **JSONC** (JSON with `//` and `
 comments) and adds **multi-format** support (`--from`/`--to` for YAML, TOML, CBOR, XML),
 using [`01mf02/jaq`](https://github.com/01mf02/jaq) as the reference for those formats.
 
+Documentation:
+
+- [`USERGUIDE.md`](USERGUIDE.md) — complete reference (CLI options, filter language, JSONC,
+  multi-format, formatter, language server, editor install, packaging, testing, limitations)
+- [`TUTORIAL.md`](TUTORIAL.md) — hands-on, step-by-step tutorial (every code block is
+  executed by `scripts/test-tutorial.sh`)
+- [`editors/README.md`](editors/README.md) — Helix, Zed and VS Code setup
+- [`AGENTS.md`](AGENTS.md) — implementation plan and status
+
 ## Features
 
 - **JSON**: byte-identical output to `jq` for pure JSON inputs.
@@ -56,7 +65,7 @@ echo '{"t":"a","c":["hi"]}' | cargo run --quiet -- --to xml .
 - Error messages / exit codes: identical except `jq:`/`jqc:` prefix.
 - XML/CBOR/TOML/YAML vs `jaq`: match where the reference crates agree.
 
-Run `cargo test` (228 tests: 61 unit tests + 167 integration tests; the integration
+Run `cargo test` (309 tests: 93 unit tests + 216 integration tests; the integration
 suites that compare against `jq`/`jaq` are skipped when those reference binaries are absent).
 
 ### Web corpus regression suite

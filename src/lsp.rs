@@ -463,7 +463,7 @@ struct TokenInfo {
 }
 
 /// Convert LSP Position (0-based line, 0-based character) to byte offset.
-fn offset_for_position(text: &str, line: u64, character: u64) -> usize {
+pub(crate) fn offset_for_position(text: &str, line: u64, character: u64) -> usize {
     let mut offset = 0;
     for (i, l) in text.split_inclusive('\n').enumerate() {
         if i as u64 == line {
@@ -480,12 +480,12 @@ fn offset_for_position(text: &str, line: u64, character: u64) -> usize {
 }
 
 /// Line start offsets for fast byte-offset → `(line, character)` conversion.
-struct LineIndex {
+pub(crate) struct LineIndex {
     line_starts: Vec<usize>,
 }
 
 impl LineIndex {
-    fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         let mut line_starts = vec![0usize];
         for (i, c) in text.char_indices() {
             if c == '\n' {
@@ -495,7 +495,7 @@ impl LineIndex {
         LineIndex { line_starts }
     }
 
-    fn position(&self, text: &str, offset: usize) -> (u64, u64) {
+    pub(crate) fn position(&self, text: &str, offset: usize) -> (u64, u64) {
         let offset = offset.min(text.len());
         let line = match self.line_starts.binary_search(&offset) {
             Ok(i) => i,
@@ -506,7 +506,7 @@ impl LineIndex {
         (line as u64, character)
     }
 
-    fn range(&self, text: &str, start: usize, end: usize) -> Value {
+    pub(crate) fn range(&self, text: &str, start: usize, end: usize) -> Value {
         let (sl, sc) = self.position(text, start);
         let (el, ec) = self.position(text, end);
         json!({
@@ -850,7 +850,7 @@ fn format_with_options(text: &str, opts: &FormattingOptions) -> Result<String, S
 // jq's strict JSON rules).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NodeKind {
+pub(crate) enum NodeKind {
     Object,
     Array,
     String,
@@ -860,22 +860,22 @@ enum NodeKind {
 }
 
 #[derive(Debug, Clone)]
-struct KeyInfo {
-    name: String,
-    start: usize,
-    end: usize,
+pub(crate) struct KeyInfo {
+    pub(crate) name: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 #[derive(Debug, Clone)]
-struct Node {
-    kind: NodeKind,
+pub(crate) struct Node {
+    pub(crate) kind: NodeKind,
     /// Byte offset of the first character of the value.
-    start: usize,
+    pub(crate) start: usize,
     /// Byte offset just past the last character of the value.
-    end: usize,
+    pub(crate) end: usize,
     /// For object members: decoded key and its byte range (incl. quotes).
-    key: Option<KeyInfo>,
-    children: Vec<Node>,
+    pub(crate) key: Option<KeyInfo>,
+    pub(crate) children: Vec<Node>,
 }
 
 struct StructureScanner<'a> {
@@ -1223,7 +1223,7 @@ impl<'a> StructureScanner<'a> {
     }
 }
 
-fn parse_structure(text: &str) -> Result<Node, (usize, String)> {
+pub(crate) fn parse_structure(text: &str) -> Result<Node, (usize, String)> {
     StructureScanner::new(text).parse_document()
 }
 

@@ -17,7 +17,7 @@ jq reference binary: `/usr/bin/jq` (1.8.1). jaq reference binary: `jaq/` at proj
 - JSON output for pure JSON inputs: byte-identical to `jq` ✅ (verified)
 - Error messages / exit codes: identical except `jq:`→`jqc:` prefix ✅ (verified)
 - Build: zero warnings ✅
-- Tests: 251 tests (69 lib unit + 182 integration), all passing ✅
+- Tests: 309 tests (93 lib unit + 216 integration), all passing ✅
 - Multi-personality binaries by `argv[0]`: `jqc`, `jqc-fmt`, `jqc-lsp` ✅
 
 ## Prioritized Requirements
@@ -59,7 +59,7 @@ Implemented conversions: **yaml, toml, cbor, xml**. (`csv`, `tsv`, `raw`, `raw0`
 - `--stream` (streaming leaf-path output, byte-identical to `jq --stream`) ✅
 - `--` separator ✅
 - No filter provided → prints help (matches jq) ✅
-- Filter syntax compatibility — field access, `.foo`, `.[0]` (incl. negative/float indices), `.[]`, slices `.[a:b]` (arrays + strings), pipes, `$name`, arithmetic, comparisons, `and/or/not`, `//`, `if/elif/else/end`, `..` recursive descent, `?` optional, `expr as $var | body`, `reduce`, `try/catch`, `error`, type-selection builtins (`scalars`, `numbers`, `strings`, `booleans`, `nulls`, `arrays`, `objects`, `iterables`, `finites`, `normals`), path builtins (`paths/0`, `paths/1`, `path/1`, `getpath/1`, `setpath/2`, `del/1`, `delpaths/1`), plus `length`, `keys`, `type`, `map`, `select`, `add`, `sort`, `unique`, `reverse`, `tostring`, `tonumber`, `join`, `split`, `startswith`, `endswith`, `contains`, `has`, `to_entries`, `from_entries`, `with_entries`, `range`, `explode`, `implode`, `toarray`, `first`, `last`, `flatten`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `ascii_downcase`, `ascii_upcase`, `not`, `empty`, `values`, `filter/1` ✅
+- Filter syntax compatibility — field access, `.foo`, `.[0]` (incl. negative/float indices), `.[]`, slices `.[a:b]` (arrays + strings), dynamic bracket indices and slice bounds (`.[$k]`, `.[.x]`, `.[0:length-1]`), pipes, `$name`, arithmetic, comparisons, `and/or/not`, `//`, `if/elif/else/end`, `..` recursive descent, `?` optional, `expr as $var | body`, `reduce`, `try/catch`, `error`, string interpolation `"\(...)"`, user-defined functions `def name[(params)]: body; rest` (filter arguments, recursion, arity overloading, lexical variable scoping), type-selection builtins (`scalars`, `numbers`, `strings`, `booleans`, `nulls`, `arrays`, `objects`, `iterables`, `finites`, `normals`), path builtins (`paths/0`, `paths/1`, `path/1`, `getpath/1`, `setpath/2`, `del/1`, `delpaths/1`), plus `length`, `keys`, `type`, `map`, `select`, `add`, `sort`, `unique`, `reverse`, `tostring`, `tonumber`, `join`, `split`, `startswith`, `endswith`, `contains`, `has`, `to_entries`, `from_entries`, `with_entries`, `range`, `explode`, `implode`, `toarray`, `first`, `last`, `flatten`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `ascii_downcase`, `ascii_upcase`, `not`, `empty`, `values` ✅
 - Array/object construction collects ALL outputs (e.g. `[.[]]`, `{a: (1,2)}` cartesian product) ✅
 - null indexing returns null (`null | .a` → null, `null | .[0]` → null) ✅
 - Runtime error messages match jq: `jqc: error (at <stdin>:N): msg` with jq's per-value line number (`(at <unknown>)` for `-n`); errors do not abort processing and the exit code reflects the last value ✅
@@ -128,16 +128,17 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 
 ## Current State of Code
 
-**251 tests (69 lib unit + 182 integration), all passing; zero build warnings.**
+**309 tests (93 lib unit + 216 integration), all passing; zero build warnings.**
 
 | File | Role |
 |------|------|
 | `Cargo.toml` | package `jqc` v0.1.0, deps: `serde`, `serde_yaml`, `toml`, `ciborium`, `xmlparser`, `serde_json` |
 | `src/main.rs` | thin dispatcher: selects personality from `argv[0]` |
 | `src/app.rs` | `run_jq()`, `run_fmt()`, `run_lsp_entry()` + inline unit tests |
+| `src/editor.rs` | editor integration manager: `install-editor` / `uninstall-editor` / `editor-status` for VS Code, Zed and Helix (JSONC/TOML surgical editing, validation, atomic writes, backups) |
 | `src/cli.rs` | `Options`, `parse_args()`, `read_stdin_bytes()`, `JQ_HELP` (jq-compatible help text) |
 | `src/parser.rs` | `CharReader`, `JsonValue`, `Parser` (jq's `jv_parse.c` port; `allow_trailing_commas()`) |
-| `src/filter.rs` | jq filter lexer, parser, AST types (`BinOp`, `UnOp`, `Step`, `Expr`, `parse_filter`, `format_number`) |
+| `src/filter.rs` | jq filter lexer, parser, AST types (`BinOp`, `UnOp`, `Step`, `StrPart`, `InterpPart`, `Expr` incl. `Index`/`Slice`/`Interp`/`Def`/`As`/`Reduce`/`TryCatch`, `parse_filter`, `format_number`) |
 | `src/filter_eval.rs` | Filter evaluator + builtins (`eval_filter`, `eval_expr`, all jq builtins) |
 | `src/formatter.rs` | `format_json()`, `write_value()`, `write_string()`, plus `FormatOptions` / `format_json_with_options()` (compact, indent, tabs, sort keys, ASCII, color) and `write_string_ascii()` |
 | `src/jsonc.rs` | `strip_jsonc_comments()` (string-aware) |
@@ -152,6 +153,8 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 | `tests/flags_tests.rs` | `-r`/`-j`/`--raw-output0`/`-s`/`--stream`/`--arg*` differential tests vs `jq` |
 | `tests/cli_options_tests.rs` | `-R`/`-S`/`-a`/`-e`/`-f`/`--tab`/`--indent`/`--args`/`--jsonargs`/`$ARGS`/`-C`/`-M`/`--seq`/clusters + unicode escape differential tests vs `jq` (15 tests) |
 | `tests/lsp_tests.rs` | end-to-end `jqc-lsp` tests (spawns bin as `jqc-lsp`, speaks LSP over stdio) |
+| `tests/help_tests.rs` | online help tests: `-h`/`--help`/`help` for `jqc`, `jqc-fmt`, `jqc-lsp` and all editor subcommands, all help topics |
+| `tests/editor_install_tests.rs` | end-to-end `install-editor` / `uninstall-editor` / `editor-status` CLI tests (temp config dirs, all personalities, real `hx --health` check) |
 | `tests/filter_tests.rs` | jq filter language differential tests vs `jq` (59 tests) |
 | `tests/corpus_tests.rs` | web-corpus regression tests: real-world JSON/JSONC/JSON5 documents (`tests/corpus/`) |
 | `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs` | per-format test suites on real documents |
@@ -175,7 +178,8 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
    - Path builtins: `paths/0`, `paths/1`, `path/1`, `getpath/1`, `setpath/2`, `del/1`, `delpaths/1`
    - Type-selection builtins: `scalars`, `numbers`, `strings`, `booleans`, `nulls`, `arrays`, `objects`, `iterables`, `finites`, `normals`
    - Builtins: `length`, `keys`, `type`, `map`, `select`, `add`, `sort`, `unique`, `reverse`, `tostring`, `tonumber`, `join`, `split`, `startswith`, `endswith`, `contains`, `has`, `to_entries`, `from_entries`, `with_entries`, `range`, `explode`, `implode`, `toarray`, `first`, `last`, `flatten`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `ascii_downcase`, `ascii_upcase`, `not`, `empty`, `values`
-   - NOT YET: expression-based bracket indices/slice bounds (`.[$k]`, `.[0:length-1]`), string interpolation `"\(...)"`, `def` user functions, SQL-style module imports (`import`/`include`), and the multi-line compile-error message format for undefined names / syntax errors (exit codes match)
+   - Builtin edge semantics aligned with jq 1.8.1 (verified differentially): `length` (abs for numbers, error for booleans), `explode`/`implode` (Unicode code points), `tostring` (strings verbatim, others compact JSON), `tonumber` (strict numeric strings, jq error messages), string `*` repetition and string `/` split, `abs` (jq total order), `range/1..3`, `any`/`all` 0/1/2-arity, `first`/`last` 0/1-arity, `flatten(depth)`, `to_entries` on arrays, jq-compatible `from_entries` (`key`/`Key`/`name`/`Name`, `value`/`Value`), `with_entries(f)` applying `f` per entry, and jq-style type-error messages for arithmetic/negation/math functions
+   - NOT YET: SQL-style module imports (`import`/`include`), assignment/update operators (`=`, `|=`, `+=`, ...), and the multi-line compile-error message format for undefined names / syntax errors (exit codes match)
 2. **Extend the LSP server** ✅ DONE
    - `textDocument/hover` — type information on hover
    - `textDocument/completion` — context-aware completions
@@ -198,9 +202,10 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
    - **mise tasks** (`mise.toml`):
      - Packaging: `package` (both), `package-crate` (`cargo package --offline --allow-dirty` → `target/package/jqc-<version>.crate`), `package-deb` (`cargo deb --offline` → `target/debian/jqc_<version>-1_amd64.deb`), `package-dpkg` (`dpkg-buildpackage -us -uc -b` → split `jqc`, `jqc-fmt`, `jqc-lsp` packages)
      - Versioning/release: `version` (print version), `bump` (patch|minor|major|X.Y.Z → updates `Cargo.toml`, `Cargo.lock`, `debian/changelog`, `README.md`, `AGENTS.md`), `tag` (annotated `v<version>` tag), `release` (tests → optional bump+commit → tag → push → `gh run list` when `gh` is available)
-     - Granular tests: `test-unit`, `test-integration`, `test-json`, `test-jsonc`, `test-jsonc-cli`, `test-trailing`, `test-yaml`, `test-toml`, `test-cbor`, `test-xml`, `test-flags`, `test-filter`, `test-lsp`, `test-differential`, `test-corpus`; `fetch-corpus` downloads the web corpus
+     - Granular tests: `test-unit`, `test-integration`, `test-json`, `test-jsonc`, `test-jsonc-cli`, `test-trailing`, `test-yaml`, `test-toml`, `test-cbor`, `test-xml`, `test-flags`, `test-cli-options`, `test-filter`, `test-lsp`, `test-differential`, `test-corpus`, `test-editor-install`, `test-editors`, `test-tutorial`; `fetch-corpus` downloads the web corpus
+     - Local install: `install-local` → `scripts/install-local.sh` (installs `jqc` + `jqc-fmt`/`jqc-lsp` symlinks into `~/.local/bin`)
      - Git helpers: `status`, `diff`, `log`, `commit`, `push`, `tags`
-   - **Scripts** (`scripts/`): `version.sh`, `bump-version.sh`, `tag-release.sh`, `release.sh` (used by the mise tasks, can also be run directly)
+   - **Scripts** (`scripts/`): `version.sh`, `bump-version.sh`, `tag-release.sh`, `release.sh`, `install-local.sh`, `fetch-corpus.sh`, `test-editors.sh`, `test-tutorial.sh` (used by the mise tasks, can also be run directly)
    - `.gitignore` excludes `target/`, `.codegraph/`, `graphify-out/` and Debian build artifacts
 4. **Web corpus** ✅ DONE
    - `tests/corpus/`: 20 real-world documents downloaded from public repositories (see `tests/corpus/README.md`)
@@ -212,14 +217,41 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
      - JSONC: strict rejection, string-aware comment stripping, `--jsonc`/`--jsonc-trailing` differential vs `jq` on comment-stripped text, `format_jsonc` preserves every comment's text verbatim + idempotence + data preservation, `jqc-fmt` CLI
      - JSON5: clean rejection (exit 5, `jqc: parse error:` with line/column, no output) in strict/`--jsonc`/`--jsonc-trailing`, formatter rejection, `jq` also rejects
    - `scripts/fetch-corpus.sh` (mise task `fetch-corpus`) re-downloads the corpus byte-identically
-5. **Offline caveat**: adding new crates (e.g. `saphyr` for exact YAML parity, `clap`, `quick-xml`, `lsp-types`) requires network access to crates.io; the sandbox currently builds offline from the cached registry.
+5. **Editor integration** ✅ DONE (see `editors/README.md`)
+   - **Built-in installer subcommands** (available from every personality: `jqc`, `jqc-fmt`, `jqc-lsp`; implemented in `src/editor.rs`):
+     - `jqc install-editor [vscode|zed|helix|all]... [--dry-run] [--config-dir <dir>] [--extensions-dir <dir>]` — installs the LSP server (`jqc-lsp`) and formatter (`jqc-fmt`) integration
+     - `jqc uninstall-editor [vscode|zed|helix|all]... [--dry-run]` — cleanly removes only what jqc installed and restores original files
+     - `jqc editor-status [vscode|zed|helix|all]...` — shows installation status per editor
+     - Helix: appends/replaces a marked block (`# >>> jqc: editor integration >>>` … `# <<< jqc: editor integration <<<`) in `<config-dir>/helix/languages.toml`; uninstall removes the block and restores the original file byte-identically
+     - Zed: surgically merges `lsp.jqc-lsp` and `languages.JSON`/`languages.JSONC` into `<config-dir>/zed/settings.json` (JSONC; preserves comments, other keys, other LSPs, existing `language_servers` entries); uninstall removes only jqc entries (and `formatter` only if it is `jqc-fmt`), then drops empty containers
+     - VS Code: writes the embedded extension (`package.json` + `extension.js` from `editors/vscode/` via `include_str!`) into `<extensions-dir>/jqc.jqc-vscode-<version>/`; uninstall removes it (and stale versions)
+     - Safety: result is validated (TOML for Helix, JSONC structure via `crate::lsp::parse_structure` for Zed) before writing; atomic writes (temp file + rename); original file backed up to `<file>.jqc-backup`; idempotent install/uninstall; invalid settings are rejected without modifying files
+     - Tests: 24 unit tests in `src/editor.rs` + 11 CLI integration tests in `tests/editor_install_tests.rs` (temp dirs, all 3 personalities via argv[0], dry-run, invalid config rejection, idempotency, exact restoration, real `hx --health`)
+   - `scripts/install-local.sh` / `mise run install-local`: installs `jqc` binary + `jqc-fmt`/`jqc-lsp` symlinks into `~/.local/bin` (on PATH)
+   - **Helix**: `editors/helix/languages.toml` — `[language-server.jqc-lsp]` + `[[language]]` entries for `json`/`jsonc` with `formatter = { command = "jqc-fmt" }` and `auto-format = true`
+     - Verified: `hx --health json` and `hx --health jsonc` show `✓ jqc-lsp` and `✓ jqc-fmt`
+     - Verified end-to-end in a real `hx` pty session on a JSONC file: `:format` + `:write` formatted the file via `jqc-fmt` (comments preserved), and the Helix log shows the full LSP handshake with `jqc-lsp` (`initialize` → capabilities, `initialized`, `didOpen` → `publishDiagnostics`, `didChange` → `publishDiagnostics`, `didSave`, `shutdown`/`exit`)
+   - **Zed**: `editors/zed/settings.json` — `lsp.jqc-lsp.binary.path = "jqc-lsp"` plus `languages.JSON`/`JSONC` with `language_servers = ["jqc-lsp", "..."]` and external formatter `jqc-fmt`
+     - Verified: `editors/zed/settings.json` parses as JSONC; the LSP protocol sequence Zed uses is covered by `tests/lsp_tests.rs` and `tests/cli_options_tests.rs`
+     - NOT TESTED LIVE: Zed cannot be launched in the headless sandbox (no X/Wayland server, snap wrapper times out)
+   - **VS Code**: `editors/vscode/` minimal extension (no npm dependencies): `package.json` manifest + `extension.js` implementing a small LSP client over stdio (`jqc-lsp`) and registering `jqc-fmt` as the formatting provider; diagnostics, formatting, range formatting, hover, completion, document symbols, folding ranges, selection ranges
+     - Verified headlessly with a mocked `vscode` API (`node editors/vscode/test/mock-test.js`, `mise run test-editors`): activation spawns `jqc-lsp`, initialize completes, didOpen/didChange/didClose diagnostics, formatting via `jqc-fmt` (comment preservation), rangeFormatting, hover, completion, documentSymbol, foldingRange, selectionRange
+     - NOT TESTED LIVE: VS Code cannot be launched in the headless sandbox (Electron needs a display)
+   - Installed on this machine: binaries in `~/.local/bin/`, Helix config appended to `~/.config/helix/languages.toml` (backup: `languages.toml.bak-jqc-*`), Zed config inserted into `~/.config/zed/settings.json` (backup: `settings.json.bak-jqc-*`), VS Code extension at `~/.vscode/extensions/jqc.jqc-vscode-0.1.0/`
+6. **Offline caveat**: adding new crates (e.g. `saphyr` for exact YAML parity, `clap`, `quick-xml`, `lsp-types`) requires network access to crates.io; the sandbox currently builds offline from the cached registry.
 
 ## Files (key)
 - `AGENTS.md` — this file
+- `USERGUIDE.md` — comprehensive user reference (CLI, filter language, JSONC, formats, formatter, LSP, editor install, packaging, testing, limitations)
+- `TUTORIAL.md` — hands-on tutorial; every shell block is executed by `scripts/test-tutorial.sh` (mise task `test-tutorial`)
 - `Cargo.toml` — package `jqc` v0.1.0
 - `src/main.rs`, `src/app.rs`, `src/cli.rs`, `src/parser.rs`, `src/formatter.rs`, `src/jsonc.rs`, `src/jsonc_fmt.rs`, `src/lsp.rs`, `src/error.rs`, `src/format.rs`, `src/lib.rs`
-- `tests/differential.rs`, `tests/trailing_tests.rs`, `tests/jsonc_cli_tests.rs`, `tests/flags_tests.rs`, `tests/lsp_tests.rs`, `tests/corpus_tests.rs`, `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs`
+- `tests/differential.rs`, `tests/trailing_tests.rs`, `tests/jsonc_cli_tests.rs`, `tests/flags_tests.rs`, `tests/lsp_tests.rs`, `tests/corpus_tests.rs`, `tests/editor_install_tests.rs`, `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs`
 - `tests/corpus/` — web corpus of real JSON/JSONC/JSON5 documents (`README.md` documents provenance and licenses)
+- `editors/README.md` — setup instructions for Helix, Zed and VS Code
+- `editors/helix/languages.toml` — Helix language server + formatter config
+- `editors/zed/settings.json` — Zed language server + external formatter config
+- `editors/vscode/` — VS Code extension (`package.json`, `extension.js`) and headless test (`test/mock-test.js`)
 - `mise.toml` — tool versions + convenience tasks
 - `debian/control`, `debian/changelog`, `debian/rules`, `debian/compat`, `debian/copyright` — Debian packaging
 - `scripts/version.sh` — print the version from `Cargo.toml`

@@ -1,0 +1,35 @@
+# jqc: Helix configuration
+#
+# Add this to ~/.config/helix/languages.toml (or copy this file there).
+# It registers `jqc-lsp` as a language server and `jqc-fmt` as the formatter
+# for JSON and JSONC files.
+#
+# Requires jqc, jqc-fmt and jqc-lsp on PATH, e.g.:
+#   mise run install-local
+# or:
+#   scripts/install-local.sh --dir ~/.local/bin
+#
+# Verify with:
+#   hx --health json
+#   hx --health jsonc
+# Both should show:
+#   Configured language servers:
+#     ✓ jqc-lsp: /path/to/jqc-lsp
+#   Configured formatter:
+#     ✓ /path/to/jqc-fmt
+
+[language-server.jqc-lsp]
+command = "jqc-lsp"
+args = []
+
+[[language]]
+name = "json"
+language-servers = ["jqc-lsp"]
+formatter = { command = "jqc-fmt" }
+auto-format = true
+
+[[language]]
+name = "jsonc"
+language-servers = ["jqc-lsp"]
+formatter = { command = "jqc-fmt" }
+auto-format = true

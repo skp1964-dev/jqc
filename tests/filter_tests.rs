@@ -610,3 +610,250 @@ fn cli_unknown_option() {
         assert_eq!(jc, 2, "expected exit 2 for unknown option {args:?}");
     }
 }
+
+// ── String interpolation ──────────────────────────────────────────────────
+
+#[test]
+fn string_interpolation() {
+    check("interp-string", "\"x\"", &["\"got \\(.)\""]);
+    check("interp-number", "1", &["\"\\(.)\""]);
+    check("interp-null", "null", &["\"\\(.)\""]);
+    check("interp-array", "[1,2]", &["\"\\(.)\""]);
+    check("interp-object", "{\"a\":1}", &["\"\\(.)\""]);
+    check("interp-bool", "true", &["\"v=\\(.)!\""]);
+    check("interp-expr", "5", &["\"\\(. + 1)\""]);
+    check("interp-multi-in-expr", "[1,2,3]", &["\"\\(.[0])-\\(.[2])\""]);
+    check("interp-multi-out", "1", &["\"\\(1,2)\""]);
+    check("interp-empty", "null", &["\"before\\(empty)after\""]);
+    check("interp-concat", "\"a\"", &["\"\\(.)\\(.)\""]);
+    check("interp-mixed", "5", &["\"a\\(. * 2)b\\(. + 1)c\""]);
+    check("interp-escaped-quote", "\"q\"", &["\"quote: \\\"\\(.)\\\"\""]);
+    check("interp-field", "{\"x\":\"y\"}", &["\"\\(.x)\""]);
+    check("interp-length", "[1,2]", &["\"len=\\(length)\""]);
+    check("interp-pipe-inside", "\"a\"", &["\"\\(. | ascii_upcase)\""]);
+    check("interp-in-object", "{\"a\":\"x\"}", &["{msg: \"hi \\(.a)\"}"]);
+    check("interp-in-array", "1", &["[ \"\\(.)\", \"x\" ]"]);
+    check("interp-error-line", "1", &["\"\\(.foo)\""]);
+    check("interp-nested", "\"x\"", &["\"outer \\(\"inner \\(.)\")\""]);
+}
+
+// ── Dynamic bracket indices and slice bounds ──────────────────────────────
+
+#[test]
+fn dynamic_index() {
+    check("dyn-str-key", "{\"a\":1,\"b\":2}", &[".[\"a\"]"]);
+    check("dyn-multi-keys", "{\"a\":1,\"b\":2}", &[".[\"a\",\"b\"]"]);
+    check("dyn-outer-input", "{\"a\":{\"x\":\"c\",\"c\":9},\"x\":\"z\",\"z\":42}", &[".a[.x]"]);
+    check("dyn-expr-key", "{\"a\":[1,2,3],\"i\":1}", &[".a[.i]"]);
+    check("dyn-var-key", "{\"a\":1,\"b\":2}", &["--arg", "k", "a", ".[$k]"]);
+    check("dyn-var-index", "[10,20,30]", &["--argjson", "i", "1", ".[$i]"]);
+    check("dyn-var-multi", "{\"a\":1,\"b\":2,\"c\":3}", &["--arg", "k1", "a", "--arg", "k2", "b", ".[$k1, $k2]"]);
+    // Shadowing: reduce's $x must shadow a global $x
+    check("var-shadowing", "[1,2,3]", &["--argjson", "x", "1", "reduce .[] as $x (0; . + $x)"]);
+    check("var-shadowing-as", "5", &["--argjson", "x", "1", ". as $x | $x"]);
+}
+
+#[test]
+fn dynamic_slice() {
+    check("dyn-slice-length", "[1,2,3,4]", &[".[0:length-1]"]);
+    check("dyn-slice-end-length", "[1,2,3,4]", &[".[1:length]"]);
+    check("dyn-slice-neg-length", "[1,2,3,4]", &[".[-2:length]"]);
+    check("dyn-slice-from-object", "{\"arr\":[1,2,3],\"n\":2}", &[".arr[0:.n]"]);
+    check("dyn-slice-open-start", "[1,2,3,4]", &[".[:length-2]"]);
+    check("dyn-slice-vars", "[1,2,3,4]", &["--argjson", "a", "1", "--argjson", "b", "3", ".[$a:$b]"]);
+    check("dyn-slice-string", "\"abcdef\"", &[".[1:length-1]"]);
+}
+
+// ── User-defined functions (`def`) ─────────────────────────────────────────
+
+#[test]
+fn def_functions() {
+    check("def-simple", "5", &["def inc: . + 1; inc"]);
+    check("def-map", "[1,2,3]", &["def double: map(. * 2); double"]);
+    check("def-recursive", "5", &["def fact: if . <= 1 then 1 else . * ((. - 1) | fact) end; fact"]);
+    check("def-fib", "3", &["def fib: if . < 2 then . else ((. - 1) | fib) + ((. - 2) | fib) end; fib"]);
+    check("def-param-filter", "[1,2,3]", &["def mymap(f): [.[] | f]; mymap(. + 1)"]);
+    check("def-param-twice", "{\"a\":1,\"b\":2}", &["def f(x): [x, x]; f(.a)"]);
+    check("def-overload", "null", &["def f: 1; def f(x): x + 1; [f, f(2)]"]);
+    check("def-two-params", "null", &["def f(a; b): a + b; f(1; 2)"]);
+    check("def-param-as-key", "{\"a\":1}", &["def get(k): .[k]; get(\"a\")"]);
+    check("def-param-call-input", "5", &["def f(x): [1,2] | x; f(.)"]);
+    check("def-compose", "5", &["def f: . + 1; def g: f * 2; g"]);
+    check("def-with-reduce", "[1,2,3]", &["def total: reduce .[] as $x (0; . + $x); total"]);
+    check("def-nested-map", "[1,2]", &["def map2(f): map(f); map2(. * 3)"]);
+    check("def-in-parens", "5", &["(def inc: . + 1; inc)"]);
+    check("def-shadow-builtin", "{\"a\":1}", &["def length: 99; length"]);
+}
+
+#[test]
+fn def_lexical_scoping() {
+    // `def` captures the variable environment at definition point,
+    // not the environment at call site.
+    check("def-lexical-var", "5", &["--argjson", "x", "1", "def f: $x; . as $x | f"]);
+    check("def-after-as", "5", &[". as $x | def f: $x + 1; f"]);
+    check("def-param-caller-var", "5", &["def f(g): g; 1 as $x | f($x)"]);
+    check("def-internal-as", "5", &["def f: . as $y | $y + 1; f"]);
+}
+
+#[test]
+fn dynamic_path_and_del() {
+    check("path-dyn-key", "{\"a\":1,\"b\":2}", &["--arg", "k", "a", "path(.[$k])"]);
+    check("del-dyn-key", "{\"a\":1,\"b\":2}", &["--arg", "k", "a", "del(.[$k])"]);
+    check("del-dyn-slice", "[1,2,3,4]", &["--argjson", "a", "1", "--argjson", "b", "3", "del(.[$a:$b])"]);
+    check("path-dyn-slice", "[1,2,3,4]", &["--argjson", "a", "1", "--argjson", "b", "3", "path(.[$a:$b])"]);
+    check("path-dyn-nested", "{\"a\":[1,2,3]}", &["--argjson", "i", "1", "[path(.a[$i])]"]);
+}
+
+#[test]
+fn range_variants() {
+    check("range-1", "null", &["[range(3)]"]);
+    check("range-2", "null", &["[range(1;3)]"]);
+    check("range-3", "null", &["[range(0;10;3)]"]);
+    check("range-empty", "null", &["[range(3;1)]"]);
+    check("range-neg-step", "null", &["[range(3;0;-1)]"]);
+    check("range-expr", "{ \"a\": 1, \"b\": 4 }", &["[range(.a;.b)]"]);
+}
+
+#[test]
+fn any_all_variants() {
+    check("any-0", "[true,false]", &["any"]);
+    check("all-0", "[true,false]", &["all"]);
+    check("any-0-false", "[false,false]", &["any"]);
+    check("all-0-true", "[true,true]", &["all"]);
+    check("any-1", "[1,2,3]", &["any(. > 2)"]);
+    check("all-1", "[1,2,3]", &["all(. > 0)"]);
+    check("any-2", "null", &["any(1,2,3; . > 2)"]);
+    check("all-2", "null", &["all(1,2,3; . > 0)"]);
+}
+
+#[test]
+fn first_last_variants() {
+    check("first-0-array", "[1,2]", &["first"]);
+    check("last-0-array", "[1,2]", &["last"]);
+    check("first-0-empty", "[]", &["first"]);
+    check("last-0-empty", "[]", &["last"]);
+    check("first-0-null", "null", &["first"]);
+    check("first-0-error", "1", &["first"]);
+    check("first-1", "null", &["first(1,2,3)"]);
+    check("last-1", "null", &["last(1,2,3)"]);
+    check("first-1-empty", "null", &["first(empty)"]);
+    check("last-1-empty", "null", &["last(empty)"]);
+    check("first-1-pipe", "[1,2,3]", &["first(.[])"]);
+    check("last-1-pipe", "[1,2,3]", &["last(.[])"]);
+}
+
+#[test]
+fn flatten_variants() {
+    check("flatten-0", "[[[1]]]", &["flatten"]);
+    check("flatten-depth-0", "[[[1]]]", &["flatten(0)"]);
+    check("flatten-depth-1", "[[[1]]]", &["flatten(1)"]);
+    check("flatten-depth-2", "[[[1]]]", &["flatten(2)"]);
+    check("flatten-depth-1-mixed", "[[1],[2,3]]", &["flatten(1)"]);
+    check("flatten-depth-0-flat", "[1,2]", &["flatten(0)"]);
+}
+
+#[test]
+fn length_variants() {
+    check("length-num", "-5", &["length"]);
+    check("length-float", "1.5", &["length"]);
+    check("length-bool-error", "true", &["length"]);
+    check("length-false-error", "false", &["length"]);
+    check("length-null", "null", &["length"]);
+    check("length-unicode", "\"héllo\"", &["length"]);
+}
+
+#[test]
+fn explode_and_implode() {
+    check("explode-ascii", "\"hello\"", &["explode"]);
+    check("explode-emoji", "\"😀\"", &["explode"]);
+    check("explode-empty", "\"\"", &["explode"]);
+    check("explode-error", "1", &["explode"]);
+    check("implode-ascii", "[104,105]", &["implode"]);
+    check("implode-emoji", "[128512]", &["implode"]);
+    check("implode-empty", "[]", &["implode"]);
+    check("implode-invalid-cp", "[-1]", &["implode"]);
+    check("implode-surrogate", "[55296]", &["implode"]);
+    check("implode-non-number", "[\"a\"]", &["implode"]);
+    check("implode-error", "1", &["implode"]);
+    check("explode-implode-roundtrip", "\"héllo😀\"", &["explode | implode"]);
+}
+
+#[test]
+fn tostring_tonumber_variants() {
+    check("tostring-string", "\"x\"", &["tostring"]);
+    check("tostring-array", "[1,2]", &["tostring"]);
+    check("tostring-object", "{\"a\":1}", &["tostring"]);
+    check("tostring-null", "null", &["tostring"]);
+    check("tostring-bool", "true", &["tostring"]);
+    check("tostring-number-literal", "1.50", &["tostring"]);
+    check("tonumber-string", "\"42\"", &["tonumber"]);
+    check("tonumber-number", "42", &["tonumber"]);
+    check("tonumber-bad-string", "\"x\"", &["tonumber"]);
+    check("tonumber-null", "null", &["tonumber"]);
+    check("tonumber-true", "true", &["tonumber"]);
+    check("tonumber-array", "[]", &["tonumber"]);
+    check("tonumber-object", "{}", &["tonumber"]);
+    check("tonumber-space", "\" 42\"", &["tonumber"]);
+}
+
+#[test]
+fn string_mul_and_div() {
+    check("str-mul", "null", &["\"ab\" * 2"]);
+    check("str-mul-zero", "null", &["\"ab\" * 0"]);
+    check("str-mul-neg", "null", &["\"ab\" * -1"]);
+    check("str-mul-frac", "null", &["\"ab\" * 2.5"]);
+    check("str-div", "null", &["\"a,b,c\" / \",\""]);
+    check("str-div-empty-sep", "null", &["\"abc\" / \"\""]);
+    check("str-div-empty-str", "null", &["\"\" / \",\""]);
+    check("str-div-single", "null", &["\"a\" / \"a\""]);
+    check("split-empty-str", "\"\"", &["split(\",\")"]);
+    check("split-empty-sep", "\"abc\"", &["split(\"\")"]);
+}
+
+#[test]
+fn abs_and_math_errors() {
+    check("abs-num", "-5", &["abs"]);
+    check("abs-pos", "5", &["abs"]);
+    check("abs-string", "\"x\"", &["abs"]);
+    check("abs-array", "[]", &["abs"]);
+    check("abs-null-error", "null", &["abs"]);
+    check("abs-false-error", "false", &["abs"]);
+    check("neg-error", "null", &["- ."]);
+    check("floor-error", "\"x\"", &["floor"]);
+    check("sqrt-error", "true", &["sqrt"]);
+    check("add-type-error", "null", &["\"a\" + 1"]);
+    check("sub-type-error", "null", &["\"a\" - 1"]);
+    check("mul-type-error", "null", &["\"a\" * true"]);
+    check("div-type-error", "null", &["\"a\" / 1"]);
+    check("mod-type-error", "null", &["\"a\" % 1"]);
+    check("div-zero-error", "null", &["1 / 0"]);
+    check("mod-zero-error", "null", &["1 % 0"]);
+}
+
+#[test]
+fn entries_builtins() {
+    check("to-entries-obj", "{\"a\":1,\"b\":2}", &["to_entries"]);
+    check("to-entries-arr", "[10,20]", &["to_entries"]);
+    check("to-entries-null", "null", &["to_entries"]);
+    check("to-entries-number", "1", &["to_entries"]);
+    check("from-entries-key", "[{\"key\":\"a\",\"value\":1}]", &["from_entries"]);
+    check("from-entries-name", "[{\"name\":\"a\",\"value\":1}]", &["from_entries"]);
+    check("from-entries-Name", "[{\"Name\":\"a\",\"Value\":1}]", &["from_entries"]);
+    check("from-entries-missing-value", "[{\"key\":\"a\"}]", &["from_entries"]);
+    check("from-entries-false-value", "[{\"key\":\"a\",\"value\":false}]", &["from_entries"]);
+    check("from-entries-null-value", "[{\"key\":\"a\",\"value\":null}]", &["from_entries"]);
+    check("from-entries-value-priority", "[{\"key\":\"a\",\"value\":false,\"Value\":2}]", &["from_entries"]);
+    check("from-entries-Value-fallback", "[{\"key\":\"a\",\"Value\":2}]", &["from_entries"]);
+    check("from-entries-key-priority", "[{\"key\":\"a\",\"Key\":\"b\",\"value\":1}]", &["from_entries"]);
+    check("from-entries-false-key", "[{\"key\":false,\"value\":1}]", &["from_entries"]);
+    check("from-entries-number-key", "[{\"key\":0,\"value\":1}]", &["from_entries"]);
+    check("from-entries-duplicate", "[{\"key\":\"a\",\"value\":1},{\"key\":\"a\",\"value\":2}]", &["from_entries"]);
+    check("from-entries-empty", "[]", &["from_entries"]);
+    check("from-entries-string", "\"x\"", &["from_entries"]);
+    check("from-entries-numbers", "[1,2]", &["from_entries"]);
+    check("with-entries-select", "{\"a\":1,\"b\":2}", &["with_entries(select(.key == \"a\"))"]);
+    check("with-entries-rewrite", "{\"a\":1,\"b\":2}", &["with_entries({key: .key, value: .value}) "]);
+    check("with-entries-array", "[10,20]", &["with_entries(select(.value > 15))"]);
+    check("with-entries-error", "[10,20]", &["with_entries(.value)"]);
+    check("entries-roundtrip", "{\"a\":1}", &["to_entries | from_entries"]);
+}

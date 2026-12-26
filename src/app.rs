@@ -587,7 +587,7 @@ pub fn run_fmt(args: &[String]) -> i32 {
     let mut i = 1;
     while i < args.len() {
         let a = &args[i];
-        if a == "-h" || a == "--help" {
+        if a == "-h" || a == "--help" || (a == "help" && files.is_empty()) {
             print!("{FMT_HELP}");
             return JQ_OK;
         } else if a == "--indent" {
@@ -661,6 +661,47 @@ fn read_all(mut r: impl Read) -> String {
 
 // ── jqc-lsp (language server) ─────────────────────────────────────────────
 
-pub fn run_lsp_entry(_args: &[String]) -> i32 {
+pub const LSP_HELP: &str = concat!(
+    "jqc-lsp - JSON/JSONC language server [version ",
+    env!("CARGO_PKG_VERSION"),
+    "]\n",
+    "\n",
+    "Usage:\tjqc-lsp\n",
+    "\n",
+    "Runs a Language Server Protocol (LSP) server for JSON and JSONC documents\n",
+    "over stdin/stdout.  It is normally started by an editor (VS Code, Zed,\n",
+    "Helix).\n",
+    "\n",
+    "Supported LSP methods:\n",
+    "  initialize / initialized / shutdown / exit\n",
+    "  textDocument/didOpen, didChange, didClose, didSave\n",
+    "  textDocument/formatting          (honours tabSize, insertSpaces,\n",
+    "                                    trimTrailingWhitespace,\n",
+    "                                    insertFinalNewline, endOfLine)\n",
+    "  textDocument/rangeFormatting\n",
+    "  textDocument/hover\n",
+    "  textDocument/completion\n",
+    "  textDocument/documentSymbol\n",
+    "  textDocument/foldingRange\n",
+    "  textDocument/selectionRange\n",
+    "\n",
+    "Notifications emitted:\n",
+    "  textDocument/publishDiagnostics\n",
+    "\n",
+    "Options:\n",
+    "  -h, --help   show this help\n",
+    "  help          show this help\n",
+    "\n",
+    "Examples:\n",
+    "  jqc install-editor all     # configure VS Code, Zed and Helix\n",
+);
+
+pub fn run_lsp_entry(args: &[String]) -> i32 {
+    if let Some(arg) = args.get(1) {
+        if arg == "-h" || arg == "--help" || arg == "help" {
+            print!("{LSP_HELP}");
+            return JQ_OK;
+        }
+    }
     run_lsp()
 }

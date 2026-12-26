@@ -1,0 +1,40 @@
+// jqc: Zed settings
+//
+// Merge these entries into ~/.config/zed/settings.json.
+// Requires jqc, jqc-fmt and jqc-lsp on PATH, e.g.:
+//   mise run install-local
+// or:
+//   scripts/install-local.sh --dir ~/.local/bin
+//
+// - "lsp" registers jqc-lsp as a language server
+// - "languages" configures jqc-fmt as the external formatter for JSON/JSONC
+{
+  "lsp": {
+    "jqc-lsp": {
+      "binary": {
+        "path": "jqc-lsp",
+        "arguments": []
+      }
+    }
+  },
+  "languages": {
+    "JSON": {
+      "language_servers": ["jqc-lsp", "..."],
+      "formatter": {
+        "external": {
+          "command": "jqc-fmt",
+          "arguments": []
+        }
+      }
+    },
+    "JSONC": {
+      "language_servers": ["jqc-lsp", "..."],
+      "formatter": {
+        "external": {
+          "command": "jqc-fmt",
+          "arguments": []
+        }
+      }
+    }
+  }
+}

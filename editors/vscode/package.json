@@ -1,0 +1,48 @@
+{
+  "name": "jqc-vscode",
+  "displayName": "jqc — jq-compatible JSON/JSONC tools",
+  "description": "JSON/JSONC language support using jqc-lsp (language server) and jqc-fmt (formatter).",
+  "version": "0.1.0",
+  "publisher": "jqc",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/skp1964-dev/jqc"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "keywords": [
+    "json",
+    "jsonc",
+    "jq",
+    "lsp",
+    "formatter"
+  ],
+  "activationEvents": [
+    "onLanguage:json",
+    "onLanguage:jsonc"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "jqc",
+      "properties": {
+        "jqc.lspPath": {
+          "type": "string",
+          "default": "jqc-lsp",
+          "description": "Path to the jqc-lsp executable (language server)"
+        },
+        "jqc.fmtPath": {
+          "type": "string",
+          "default": "jqc-fmt",
+          "description": "Path to the jqc-fmt executable (formatter)"
+        }
+      }
+    }
+  }
+}

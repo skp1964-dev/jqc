@@ -5,16 +5,83 @@
 //! `crate::parser`.  This module provides the evaluator and all builtin
 //! functions, plus a public `eval_filter` entry point used by `run_jq`.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 
-use crate::filter::{parse_filter, BinOp, Expr, format_number, Step, UnOp};
+use crate::filter::{parse_filter, BinOp, Expr, format_number, InterpPart, Step, UnOp};
+use crate::formatter::{format_json_with_options, FormatOptions};
 use crate::parser::JsonValue;
+
+/// A user-defined jq function (`def name(params): body;`).
+#[derive(Debug, Clone)]
+struct FuncDef {
+    name: String,
+    params: Vec<String>,
+    body: Expr,
+    /// Variable environment captured when the function was defined (jq
+    /// function definitions are lexically scoped).
+    vars: Vec<(String, JsonValue)>,
+}
+
+thread_local! {
+    /// Stack of function definitions currently in scope (innermost last).
+    /// Function parameters are pushed as zero-argument functions bound to the
+    /// caller's argument expression (jq passes filter arguments by name).
+    static FUNCS: RefCell<Vec<FuncDef>> = RefCell::new(Vec::new());
+}
+
+fn push_func(f: FuncDef) {
+    FUNCS.with(|fns| fns.borrow_mut().push(f));
+}
+
+fn pop_func() {
+    FUNCS.with(|fns| {
+        fns.borrow_mut().pop();
+    });
+}
+
+fn lookup_func(name: &str, arity: usize) -> Option<FuncDef> {
+    FUNCS.with(|fns| {
+        let fns = fns.borrow();
+        fns.iter()
+            .rev()
+            .find(|f| f.name == name && f.params.len() == arity)
+            .cloned()
+    })
+}
+
+/// Call a user-defined function.  Its arguments are bound as zero-arity
+/// functions whose bodies are the caller's argument expressions: they are
+/// evaluated at the point of use inside the body, against the body's current
+/// input (jq's filter-argument semantics).
+fn call_user_func(
+    func: &FuncDef,
+    args: &[Expr],
+    input: &JsonValue,
+    vars: &[(String, JsonValue)],
+) -> Result<Vec<JsonValue>, String> {
+    let mut pushed = 0usize;
+    for (param, arg) in func.params.iter().zip(args.iter()) {
+        push_func(FuncDef {
+            name: param.clone(),
+            params: vec![],
+            body: arg.clone(),
+            // Argument expressions see the caller's variables.
+            vars: vars.to_vec(),
+        });
+        pushed += 1;
+    }
+    let result = eval_expr(&func.body, input, &func.vars);
+    for _ in 0..pushed {
+        pop_func();
+    }
+    result
+}
 
 /// Convert a `JsonValue` to `f64` if it is a number.
 fn to_f64(v: &JsonValue) -> Option<f64> {
     match v {
         JsonValue::Number(s) => s.parse::<f64>().ok(),
-        JsonValue::String(s) => s.parse::<f64>().ok(),
         _ => None,
     }
 }
@@ -49,12 +116,21 @@ pub fn is_builtin(name: &str) -> bool {
 
 /// Statically validate a parsed filter: every `$var` must be defined (via
 /// `--arg`/`--argjson`/`--slurpfile`/`--rawfile` or an `as` binding) and every
-/// call must name a known builtin.  jq treats these as compile errors (exit
-/// code 3) reported before any input is read.
+/// call must name a known builtin or in-scope `def` function.  jq treats these
+/// as compile errors (exit code 3) reported before any input is read.
 pub fn validate_filter(
     expr: &Expr,
     vars: &[(String, JsonValue)],
 ) -> Result<(), String> {
+    validate_filter_scoped(expr, vars, &[])
+}
+
+fn validate_filter_scoped(
+    expr: &Expr,
+    vars: &[(String, JsonValue)],
+    funcs: &[(String, usize)],
+) -> Result<(), String> {
+    let m = |e: &Expr, f: &[(String, usize)]| validate_filter_scoped(e, vars, f);
     match expr {
         Expr::Var(name) => {
             if vars.iter().any(|(n, _)| n == name) {
@@ -64,58 +140,95 @@ pub fn validate_filter(
             }
         }
         Expr::Call(name, args) => {
-            if !is_builtin(name) {
-                return Err(format!("{name} is not defined"));
-            }
             for a in args {
-                validate_filter(a, vars)?;
+                m(a, funcs)?;
             }
-            Ok(())
+            if is_builtin(name)
+                || funcs
+                    .iter()
+                    .any(|(n, arity)| n == name && *arity == args.len())
+            {
+                Ok(())
+            } else {
+                Err(format!("{name} is not defined"))
+            }
         }
         Expr::Pipe(a, b) | Expr::Comma(a, b) | Expr::Binop(_, a, b) => {
-            validate_filter(a, vars)?;
-            validate_filter(b, vars)
+            m(a, funcs)?;
+            m(b, funcs)
         }
-        Expr::Unop(_, e) | Expr::Try(e) => validate_filter(e, vars),
+        Expr::Unop(_, e) | Expr::Try(e) => m(e, funcs),
         Expr::If(c, t, e) => {
-            validate_filter(c, vars)?;
-            validate_filter(t, vars)?;
-            validate_filter(e, vars)
+            m(c, funcs)?;
+            m(t, funcs)?;
+            m(e, funcs)
         }
         Expr::Object(fields) => {
             for (_, e) in fields {
-                validate_filter(e, vars)?;
+                m(e, funcs)?;
             }
             Ok(())
         }
         Expr::Array(items) => {
             for e in items {
-                validate_filter(e, vars)?;
+                m(e, funcs)?;
             }
             Ok(())
         }
         Expr::As(src, name, body) => {
-            validate_filter(src, vars)?;
+            m(src, funcs)?;
             if let Some(body) = body {
                 let mut scoped = vars.to_vec();
                 scoped.push((name.clone(), JsonValue::Null));
-                validate_filter(body, &scoped)?;
+                validate_filter_scoped(body, &scoped, funcs)?;
             }
             Ok(())
         }
         Expr::Reduce(src, name, init, update) => {
-            validate_filter(src, vars)?;
-            validate_filter(init, vars)?;
+            m(src, funcs)?;
+            m(init, funcs)?;
             let mut scoped = vars.to_vec();
             scoped.push((name.clone(), JsonValue::Null));
-            validate_filter(update, &scoped)
+            validate_filter_scoped(update, &scoped, funcs)
         }
         Expr::TryCatch(body, handler) => {
-            validate_filter(body, vars)?;
+            m(body, funcs)?;
             if let Some(h) = handler {
-                validate_filter(h, vars)?;
+                m(h, funcs)?;
             }
             Ok(())
+        }
+        Expr::Index(base, key) => {
+            m(base, funcs)?;
+            m(key, funcs)
+        }
+        Expr::Slice(base, start, end) => {
+            m(base, funcs)?;
+            if let Some(s) = start {
+                m(s, funcs)?;
+            }
+            if let Some(e) = end {
+                m(e, funcs)?;
+            }
+            Ok(())
+        }
+        Expr::Interp(parts) => {
+            for part in parts {
+                if let InterpPart::Expr(e) = part {
+                    m(e, funcs)?;
+                }
+            }
+            Ok(())
+        }
+        Expr::Def { name, params, body, rest } => {
+            let mut scoped = funcs.to_vec();
+            scoped.push((name.clone(), params.len()));
+            let mut body_funcs = scoped.clone();
+            for p in params {
+                body_funcs.push((p.clone(), 0));
+            }
+            validate_filter_scoped(body, vars, &body_funcs)?;
+            validate_filter_scoped(rest, vars, &scoped)
         }
         Expr::Identity | Expr::Path(_) | Expr::Literal(_) | Expr::RecursiveDescent => Ok(()),
     }
@@ -134,6 +247,7 @@ pub(crate) fn eval_expr(
         Expr::Literal(v) => Ok(vec![v.clone()]),
         Expr::Var(name) => vars
             .iter()
+            .rev()
             .find(|(n, _)| n == name)
             .map(|(_, v)| vec![v.clone()])
             .ok_or_else(|| format!("${name} is not defined")),
@@ -254,7 +368,102 @@ pub(crate) fn eval_expr(
             }
             Ok(results)
         }
-        Expr::Call(name, args) => call_builtin(name, args, input, vars),
+        Expr::Call(name, args) => {
+            // User-defined functions shadow builtins (jq's def adds to the
+            // function table and shadows earlier definitions).
+            if let Some(func) = lookup_func(name, args.len()) {
+                call_user_func(&func, args, input, vars)
+            } else {
+                call_builtin(name, args, input, vars)
+            }
+        }
+        Expr::Index(base, key) => {
+            // Key expression is evaluated against the same input as the base.
+            let bases = eval_expr(base, input, vars)?;
+            let keys = eval_expr(key, input, vars)?;
+            let mut out = Vec::new();
+            for bv in &bases {
+                for kv in &keys {
+                    out.push(index(bv, kv)?);
+                }
+            }
+            Ok(out)
+        }
+        Expr::Slice(base, start, end) => {
+            let bases = eval_expr(base, input, vars)?;
+            let starts: Vec<Option<JsonValue>> = match start {
+                Some(e) => eval_expr(e, input, vars)?.into_iter().map(Some).collect(),
+                None => vec![None],
+            };
+            let ends: Vec<Option<JsonValue>> = match end {
+                Some(e) => eval_expr(e, input, vars)?.into_iter().map(Some).collect(),
+                None => vec![None],
+            };
+            let mut out = Vec::new();
+            for bv in &bases {
+                for s in &starts {
+                    for e in &ends {
+                        let key = slice_key(s, e);
+                        out.push(slice_value(bv, &key)?);
+                    }
+                }
+            }
+            Ok(out)
+        }
+        Expr::Interp(parts) => {
+            let mut results: Vec<String> = vec![String::new()];
+            for part in parts {
+                match part {
+                    InterpPart::Lit(s) => {
+                        for r in &mut results {
+                            r.push_str(s);
+                        }
+                    }
+                    InterpPart::Expr(e) => {
+                        let vals = eval_expr(e, input, vars)?;
+                        if vals.is_empty() {
+                            return Ok(vec![]);
+                        }
+                        let strs: Vec<String> =
+                            vals.iter().map(tostring_value).collect();
+                        let mut next = Vec::new();
+                        for r in &results {
+                            for s in &strs {
+                                next.push(format!("{r}{s}"));
+                            }
+                        }
+                        results = next;
+                    }
+                }
+            }
+            Ok(results.into_iter().map(JsonValue::String).collect())
+        }
+        Expr::Def { name, params, body, rest } => {
+            push_func(FuncDef {
+                name: name.clone(),
+                params: params.clone(),
+                body: (**body).clone(),
+                vars: vars.to_vec(),
+            });
+            let result = eval_expr(rest, input, vars);
+            pop_func();
+            result
+        }
+    }
+}
+
+/// jq's `tostring` semantics used by string interpolation: strings are used
+/// verbatim, all other values as compact JSON.
+fn tostring_value(v: &JsonValue) -> String {
+    match v {
+        JsonValue::String(s) => s.clone(),
+        other => format_json_with_options(
+            other,
+            &FormatOptions {
+                compact: true,
+                ..Default::default()
+            },
+        ),
     }
 }
 
@@ -462,10 +671,27 @@ fn to_string_brief(v: &JsonValue) -> String {
         JsonValue::Null => "null".into(),
         JsonValue::Bool(b) => b.to_string(),
         JsonValue::Number(n) => n.clone(),
-        JsonValue::String(s) => format!("\"{s}\""),
-        JsonValue::Array(_) => "array".into(),
-        JsonValue::Object(_) => "object".into(),
+        JsonValue::String(s) => json_string_literal(s),
+        JsonValue::Array(_) | JsonValue::Object(_) => format_json_with_options(
+            v,
+            &FormatOptions {
+                compact: true,
+                ..Default::default()
+            },
+        ),
     }
+}
+
+/// jq-style type error for binary operators, e.g.
+/// `string ("a") and number (1) cannot be added`.
+fn binop_type_error(a: &JsonValue, b: &JsonValue, verb: &str) -> String {
+    format!(
+        "{} ({}) and {} ({}) cannot be {verb}",
+        type_name(a),
+        to_string_brief(a),
+        type_name(b),
+        to_string_brief(b)
+    )
 }
 
 /// Convert a JsonValue to its raw string representation (strings are not quoted).
@@ -505,7 +731,11 @@ fn eval_unop(op: UnOp, v: JsonValue) -> Result<JsonValue, String> {
     match op {
         UnOp::Neg => match to_f64(&v) {
             Some(f) => Ok(JsonValue::Number(format_number(-f))),
-            None => Err("cannot negate non-number".to_string()),
+            None => Err(format!(
+                "{} ({}) cannot be negated",
+                type_name(&v),
+                to_string_brief(&v)
+            )),
         },
         UnOp::Not => Ok(JsonValue::Bool(!truthy(&v))),
     }
@@ -520,24 +750,62 @@ fn eval_binop(
 ) -> Result<JsonValue, String> {
     match op {
         BinOp::Add => add_values(a, b),
-        BinOp::Sub => num_op(a, b, |x, y| x - y),
-        BinOp::Mul => num_op(a, b, |x, y| x * y),
-        BinOp::Div => {
-            let x = to_f64(a).ok_or("cannot divide non-numbers")?;
-            let y = to_f64(b).ok_or("cannot divide non-numbers")?;
-            if y == 0.0 {
-                return Err("division by zero".to_string());
+        BinOp::Sub => match (to_f64(a), to_f64(b)) {
+            (Some(x), Some(y)) => Ok(JsonValue::Number(format_number(x - y))),
+            _ => Err(binop_type_error(a, b, "subtracted")),
+        },
+        BinOp::Mul => match (a, b) {
+            // jq: string * number repeats the string (number is truncated to
+            // an integer; a negative count yields null).
+            (JsonValue::String(s), JsonValue::Number(n)) => {
+                let count = n.parse::<f64>().map(|f| f.trunc() as i64).unwrap_or(0);
+                if count < 0 {
+                    Ok(JsonValue::Null)
+                } else {
+                    Ok(JsonValue::String(s.repeat(count as usize)))
+                }
             }
-            Ok(JsonValue::Number(format_number(x / y)))
-        }
-        BinOp::Mod => {
-            let x = to_f64(a).ok_or("cannot mod non-numbers")?;
-            let y = to_f64(b).ok_or("cannot mod non-numbers")?;
-            if y == 0.0 {
-                return Err("division by zero".to_string());
+            _ => match (to_f64(a), to_f64(b)) {
+                (Some(x), Some(y)) => Ok(JsonValue::Number(format_number(x * y))),
+                _ => Err(binop_type_error(a, b, "multiplied")),
+            },
+        },
+        BinOp::Div => match (a, b) {
+            // jq: string / string splits on the separator.
+            (JsonValue::String(s), JsonValue::String(sep)) => {
+                Ok(JsonValue::Array(split_string(s, sep)))
             }
-            Ok(JsonValue::Number(format_number(x % y)))
-        }
+            _ => match (to_f64(a), to_f64(b)) {
+                (Some(x), Some(y)) => {
+                    if y == 0.0 {
+                        return Err(format!(
+                            "{} ({}) and {} ({}) cannot be divided because the divisor is zero",
+                            type_name(a),
+                            to_string_brief(a),
+                            type_name(b),
+                            to_string_brief(b)
+                        ));
+                    }
+                    Ok(JsonValue::Number(format_number(x / y)))
+                }
+                _ => Err(binop_type_error(a, b, "divided")),
+            },
+        },
+        BinOp::Mod => match (to_f64(a), to_f64(b)) {
+            (Some(x), Some(y)) => {
+                if y == 0.0 {
+                    return Err(format!(
+                        "{} ({}) and {} ({}) cannot be divided (remainder) because the divisor is zero",
+                        type_name(a),
+                        to_string_brief(a),
+                        type_name(b),
+                        to_string_brief(b)
+                    ));
+                }
+                Ok(JsonValue::Number(format_number(x % y)))
+            }
+            _ => Err(binop_type_error(a, b, "divided (remainder)")),
+        },
         BinOp::Eq => Ok(JsonValue::Bool(a == b)),
         BinOp::Ne => Ok(JsonValue::Bool(a != b)),
         BinOp::Lt => Ok(JsonValue::Bool(cmp(a, b) == Ordering::Less)),
@@ -584,7 +852,7 @@ fn add_values(a: &JsonValue, b: &JsonValue) -> Result<JsonValue, String> {
             }
             Ok(JsonValue::Object(pairs))
         }
-        _ => Err(format!("{a:?} and {b:?} cannot be added")),
+        _ => Err(binop_type_error(a, b, "added")),
     }
 }
 
@@ -649,14 +917,14 @@ fn call_builtin(
             .and_then(|v| Ok(v.first().cloned().unwrap_or(JsonValue::Null)))
     };
     match name {
-        "length" => Ok(vec![length(input)]),
+        "length" => length(input).map(|v| vec![v]),
         "type" => Ok(vec![JsonValue::String(type_name(input).to_string())]),
         "keys" | "keys_unsorted" => keys(input, name == "keys"),
         "has" => Ok(vec![JsonValue::Bool(has_key(input, &value_arg(0)?))]),
         "to_entries" => to_entries(input),
         "from_entries" => from_entries(input),
         "with_entries" => with_entries(input, filter_arg(args, 0)?, vars),
-        "tostring" => Ok(vec![JsonValue::String(to_string_brief(input))]),
+        "tostring" => Ok(vec![JsonValue::String(tostring_value(input))]),
         "tonumber" => tonumber(input),
         "not" => Ok(vec![JsonValue::Bool(!truthy(input))]),
         "empty" => Ok(vec![]),
@@ -667,10 +935,48 @@ fn call_builtin(
                 Ok(vec![input.clone()])
             }
         }
-        "first" | "last" => first_last(input, name == "first"),
+        "first" | "last" => {
+            if args.is_empty() {
+                // jq defines `first` as `.[0]` and `last` as `.[-1]`.
+                let idx = if name == "first" { "0" } else { "-1" };
+                Ok(vec![index(input, &JsonValue::Number(idx.to_string()))?])
+            } else {
+                // `first(f)` / `last(f)`: first/last output of filter f.
+                let vals = eval_expr(&args[0], input, vars)?;
+                if vals.is_empty() {
+                    Ok(vec![])
+                } else if name == "first" {
+                    Ok(vec![vals[0].clone()])
+                } else {
+                    Ok(vec![vals.last().unwrap().clone()])
+                }
+            }
+        }
         "reverse" => reverse(input),
-        "flatten" => Ok(vec![flatten(input)]),
-        "abs" => num1(input, |x| x.abs()),
+        "flatten" => {
+            if let Some(arg) = args.get(0) {
+                let depth_val = eval_expr(arg, input, vars)?
+                    .into_iter()
+                    .next()
+                    .unwrap_or(JsonValue::Null);
+                let depth = match &depth_val {
+                    JsonValue::Number(n) => n.parse::<f64>().unwrap_or(0.0).max(0.0) as usize,
+                    _ => 0,
+                };
+                Ok(vec![flatten_to_depth(input, depth)])
+            } else {
+                Ok(vec![flatten(input)])
+            }
+        }
+        "abs" => {
+            // jq: `abs` is `if . < 0 then - . else . end`, using jq's total
+            // order (null/false/true compare less than numbers).
+            if cmp(input, &JsonValue::Number("0".to_string())) == Ordering::Less {
+                Ok(vec![eval_unop(UnOp::Neg, input.clone())?])
+            } else {
+                Ok(vec![input.clone()])
+            }
+        }
         "floor" => num1(input, f64::floor),
         "ceil" => num1(input, f64::ceil),
         "round" => num1(input, f64::round),
@@ -807,11 +1113,7 @@ fn eval_arg_builtin(
         "split" => {
             let sep = as_string(&arg0(args, input, vars)?)?;
             let s = as_string(input)?;
-            let parts: Vec<JsonValue> = s
-                .split(&sep)
-                .map(|p| JsonValue::String(p.to_string()))
-                .collect();
-            Ok(vec![JsonValue::Array(parts)])
+            Ok(vec![JsonValue::Array(split_string(&s, &sep))])
         }
         "startswith" | "endswith" => {
             let pat = as_string(&arg0(args, input, vars)?)?;
@@ -846,6 +1148,31 @@ fn eval_arg_builtin(
             Ok(vec![JsonValue::String(out)])
         }
         "any" | "all" => {
+            if args.is_empty() {
+                // jq: `any` / `all` over an array of booleans
+                let arr = as_array(input)?;
+                let out = if name == "any" {
+                    arr.iter().any(truthy)
+                } else {
+                    arr.iter().all(truthy)
+                };
+                return Ok(vec![JsonValue::Bool(out)]);
+            }
+            if args.len() >= 2 {
+                // jq: `any(generator; condition)` / `all(generator; condition)`
+                let vals = eval_expr(&args[0], input, vars)?;
+                let f = &args[1];
+                let mut results = Vec::new();
+                for v in &vals {
+                    results.push(truthy_all(&eval_expr(f, v, vars)?));
+                }
+                let out = if name == "any" {
+                    results.iter().any(|b| *b)
+                } else {
+                    results.iter().all(|b| *b)
+                };
+                return Ok(vec![JsonValue::Bool(out)]);
+            }
             let f = filter_arg(args, 0)?;
             let arr = as_array(input)?;
             let mut results = Vec::new();
@@ -860,21 +1187,35 @@ fn eval_arg_builtin(
             Ok(vec![JsonValue::Bool(out)])
         }
         "range" => {
-            let arg = arg0(args, input, vars)?;
-            let args_arr = args_vec(arg, vars)?;
-            let (start, end) = match args_arr.len() {
-                1 => (0.0, to_f64(&args_arr[0]).unwrap_or(0.0)),
-                2 => (
-                    to_f64(&args_arr[0]).unwrap_or(0.0),
-                    to_f64(&args_arr[1]).unwrap_or(0.0),
-                ),
-                _ => return Err("range takes 1 or 2 arguments".to_string()),
+            let mut nums: Vec<f64> = Vec::new();
+            for a in args {
+                let v = eval_expr(a, input, vars)?
+                    .into_iter()
+                    .next()
+                    .unwrap_or(JsonValue::Null);
+                let n = to_f64(&v)
+                    .ok_or_else(|| "Range bounds must be numeric".to_string())?;
+                nums.push(n);
+            }
+            let (start, end, step) = match nums.len() {
+                1 => (0.0, nums[0], 1.0),
+                2 => (nums[0], nums[1], 1.0),
+                3 => (nums[0], nums[1], nums[2]),
+                _ => return Err("range takes 1 to 3 arguments".to_string()),
             };
             let mut out = Vec::new();
-            let mut x = start;
-            while x < end {
-                out.push(JsonValue::Number(format_number(x)));
-                x += 1.0;
+            if step > 0.0 {
+                let mut x = start;
+                while x < end {
+                    out.push(JsonValue::Number(format_number(x)));
+                    x += step;
+                }
+            } else if step < 0.0 {
+                let mut x = start;
+                while x > end {
+                    out.push(JsonValue::Number(format_number(x)));
+                    x += step;
+                }
             }
             Ok(out)
         }
@@ -950,13 +1291,6 @@ fn filter_arg<'a>(args: &'a [Expr], i: usize) -> Result<&'a Expr, String> {
         .ok_or_else(|| "requires a filter argument".to_string())
 }
 
-fn args_vec(arg: JsonValue, _vars: &[(String, JsonValue)]) -> Result<Vec<JsonValue>, String> {
-    match arg {
-        JsonValue::Array(a) => Ok(a),
-        v => Ok(vec![v]),
-    }
-}
-
 fn arg0(
     args: &[Expr],
     input: &JsonValue,
@@ -984,14 +1318,22 @@ fn as_string(v: &JsonValue) -> Result<String, String> {
     }
 }
 
-fn length(v: &JsonValue) -> JsonValue {
+fn length(v: &JsonValue) -> Result<JsonValue, String> {
     match v {
-        JsonValue::Null => JsonValue::Number("0".to_string()),
-        JsonValue::String(s) => JsonValue::Number(s.chars().count().to_string()),
-        JsonValue::Array(a) => JsonValue::Number(a.len().to_string()),
-        JsonValue::Object(o) => JsonValue::Number(o.len().to_string()),
-        JsonValue::Number(_) => v.clone(),
-        JsonValue::Bool(_) => JsonValue::Null,
+        JsonValue::Null => Ok(JsonValue::Number("0".to_string())),
+        JsonValue::String(s) => Ok(JsonValue::Number(s.chars().count().to_string())),
+        JsonValue::Array(a) => Ok(JsonValue::Number(a.len().to_string())),
+        JsonValue::Object(o) => Ok(JsonValue::Number(o.len().to_string())),
+        // jq returns the absolute value of a number
+        JsonValue::Number(n) => {
+            let f = n.parse::<f64>().unwrap_or(0.0).abs();
+            Ok(JsonValue::Number(format_number(f)))
+        }
+        other => Err(format!(
+            "{} ({}) has no length",
+            type_name(other),
+            to_string_brief(other)
+        )),
     }
 }
 
@@ -1041,38 +1383,83 @@ fn to_entries(v: &JsonValue) -> Result<Vec<JsonValue>, String> {
             }
             Ok(vec![JsonValue::Array(out)])
         }
-        _ => Err("to_entries requires an object".to_string()),
+        // jq: `to_entries` also works on arrays (key = index as a number)
+        JsonValue::Array(arr) => {
+            let mut out = Vec::new();
+            for (i, val) in arr.iter().enumerate() {
+                out.push(JsonValue::Object(vec![
+                    ("key".to_string(), JsonValue::Number(i.to_string())),
+                    ("value".to_string(), val.clone()),
+                ]));
+            }
+            Ok(vec![JsonValue::Array(out)])
+        }
+        other => Err(format!(
+            "{} ({}) has no keys",
+            type_name(other),
+            to_string_brief(other)
+        )),
     }
 }
 
+/// jq's `from_entries`: for each object item, the key is the first truthy value
+/// among `key`, `Key`, `name`, `Name`, and the value is `value` if present
+/// (even if null/false), otherwise `Value` (or null).
 fn from_entries(v: &JsonValue) -> Result<Vec<JsonValue>, String> {
-    let arr = as_array(v)?;
-    let mut pairs = Vec::new();
+    let arr = match v {
+        JsonValue::Array(a) => a,
+        other => {
+            return Err(format!(
+                "Cannot iterate over {} ({})",
+                type_name(other),
+                to_string_brief(other)
+            ))
+        }
+    };
+    let mut pairs: Vec<(String, JsonValue)> = Vec::new();
     for item in arr {
-        if let JsonValue::Object(fields) = item {
-            let mut key = None;
-            let mut value = JsonValue::Null;
-            for (k, val) in fields {
-                if k == "key" || k == "Key" {
-                    key = to_key(val);
-                } else if k == "value" || k == "Value" {
-                    value = val.clone();
-                }
+        let fields = match item {
+            JsonValue::Object(fields) => fields,
+            other => {
+                return Err(format!(
+                    "Cannot index {} with string \"key\"",
+                    type_name(other)
+                ))
             }
-            if let Some(k) = key {
-                pairs.push((k, value));
+        };
+        let get = |name: &str| -> Option<&JsonValue> {
+            fields.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+        };
+        // key: first non-false, non-null among key, Key, name, Name
+        let key = ["key", "Key", "name", "Name"]
+            .iter()
+            .filter_map(|name| get(name))
+            .find(|v| truthy(v));
+        let key_str = match key {
+            Some(JsonValue::String(s)) => s.clone(),
+            Some(other) => {
+                return Err(format!(
+                    "Cannot use {} ({}) as object key",
+                    type_name(other),
+                    to_string_brief(other)
+                ))
             }
+            None => {
+                return Err("Cannot use null (null) as object key".to_string());
+            }
+        };
+        let value = match get("value") {
+            Some(v) => v.clone(),
+            None => get("Value").cloned().unwrap_or(JsonValue::Null),
+        };
+        // Later entries override earlier ones with the same key.
+        if let Some(existing) = pairs.iter_mut().find(|(k, _)| k == &key_str) {
+            existing.1 = value;
+        } else {
+            pairs.push((key_str, value));
         }
     }
     Ok(vec![JsonValue::Object(pairs)])
-}
-
-fn to_key(v: &JsonValue) -> Option<String> {
-    match v {
-        JsonValue::String(s) => Some(s.clone()),
-        JsonValue::Number(n) => Some(n.clone()),
-        _ => None,
-    }
 }
 
 fn with_entries(
@@ -1080,11 +1467,17 @@ fn with_entries(
     f: &Expr,
     vars: &[(String, JsonValue)],
 ) -> Result<Vec<JsonValue>, String> {
+    // jq: with_entries(f) == to_entries | map(f) | from_entries
     let entries = to_entries(v)?;
-    let entry = &entries[0];
-    let transformed = eval_expr(f, entry, vars)?;
-    let transformed = transformed.first().cloned().unwrap_or(JsonValue::Null);
-    from_entries(&transformed)
+    let entries_arr = match &entries[0] {
+        JsonValue::Array(a) => a,
+        _ => unreachable!(),
+    };
+    let mut transformed: Vec<JsonValue> = Vec::new();
+    for entry in entries_arr {
+        transformed.extend(eval_expr(f, entry, vars)?);
+    }
+    from_entries(&JsonValue::Array(transformed))
 }
 
 /// Collect all paths in a document (pre-order, excluding the root path),
@@ -1181,6 +1574,55 @@ fn eval_paths(
             Ok(out)
         }
         Expr::Call(name, _) if name == "empty" => Ok(vec![]),
+        Expr::Index(base, key) => {
+            let bases = eval_paths(base, input, vars)?;
+            let keys = eval_expr(key, input, vars)?;
+            let mut out = Vec::new();
+            for (bp, bv) in &bases {
+                for kv in &keys {
+                    let val = index(bv, kv)?;
+                    let mut p = bp.clone();
+                    p.push(kv.clone());
+                    out.push((p, val));
+                }
+            }
+            Ok(out)
+        }
+        Expr::Slice(base, start, end) => {
+            let bases = eval_paths(base, input, vars)?;
+            let starts: Vec<Option<JsonValue>> = match start {
+                Some(e) => eval_expr(e, input, vars)?.into_iter().map(Some).collect(),
+                None => vec![None],
+            };
+            let ends: Vec<Option<JsonValue>> = match end {
+                Some(e) => eval_expr(e, input, vars)?.into_iter().map(Some).collect(),
+                None => vec![None],
+            };
+            let mut out = Vec::new();
+            for (bp, bv) in &bases {
+                for s in &starts {
+                    for e in &ends {
+                        let key = slice_key(s, e);
+                        let val = slice_value(bv, &key)?;
+                        let mut p = bp.clone();
+                        p.push(key);
+                        out.push((p, val));
+                    }
+                }
+            }
+            Ok(out)
+        }
+        Expr::Def { name, params, body, rest } => {
+            push_func(FuncDef {
+                name: name.clone(),
+                params: params.clone(),
+                body: (**body).clone(),
+                vars: vars.to_vec(),
+            });
+            let result = eval_paths(rest, input, vars);
+            pop_func();
+            result
+        }
         _ => Err("Invalid path expression".to_string()),
     }
 }
@@ -1505,22 +1947,6 @@ fn map(
     }
 }
 
-fn first_last(input: &JsonValue, first: bool) -> Result<Vec<JsonValue>, String> {
-    match input {
-        JsonValue::Array(a) => {
-            if a.is_empty() {
-                Ok(vec![JsonValue::Null])
-            } else if first {
-                Ok(vec![a[0].clone()])
-            } else {
-                Ok(vec![a[a.len() - 1].clone()])
-            }
-        }
-        JsonValue::Null => Ok(vec![JsonValue::Null]),
-        other => Err(format!("{} cannot be iterated", type_name(other))),
-    }
-}
-
 fn reverse(input: &JsonValue) -> Result<Vec<JsonValue>, String> {
     match input {
         JsonValue::Array(a) => {
@@ -1549,13 +1975,42 @@ fn flatten(input: &JsonValue) -> JsonValue {
     JsonValue::Array(out)
 }
 
+/// `flatten(depth)`: flatten up to `depth` levels of nested arrays (the
+/// top-level array itself is not counted as a level).
+fn flatten_to_depth(input: &JsonValue, depth: usize) -> JsonValue {
+    fn flat(v: &JsonValue, depth: usize, out: &mut Vec<JsonValue>) {
+        match v {
+            JsonValue::Array(a) if depth > 0 => {
+                for x in a {
+                    flat(x, depth - 1, out);
+                }
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    match input {
+        JsonValue::Array(a) => {
+            let mut out = Vec::new();
+            for x in a {
+                flat(x, depth, &mut out);
+            }
+            JsonValue::Array(out)
+        }
+        other => JsonValue::Array(vec![other.clone()]),
+    }
+}
+
 fn num1<F>(input: &JsonValue, f: F) -> Result<Vec<JsonValue>, String>
 where
     F: Fn(f64) -> f64,
 {
     match to_f64(input) {
         Some(x) => Ok(vec![JsonValue::Number(format_number(f(x)))]),
-        None => Err("non-number operand".to_string()),
+        None => Err(format!(
+            "{} ({}) number required",
+            type_name(input),
+            to_string_brief(input)
+        )),
     }
 }
 
@@ -1570,38 +2025,93 @@ where
 }
 
 fn tonumber(input: &JsonValue) -> Result<Vec<JsonValue>, String> {
-    match to_f64(input) {
-        Some(f) => Ok(vec![JsonValue::Number(format_number(f))]),
-        None => Ok(vec![JsonValue::Null]),
+    match input {
+        // A number is returned unchanged (jq preserves the literal form).
+        JsonValue::Number(n) => Ok(vec![JsonValue::Number(n.clone())]),
+        JsonValue::String(s) => match s.parse::<f64>() {
+            Ok(f) if !s.is_empty() && s.trim() == s => {
+                Ok(vec![JsonValue::Number(format_number(f))])
+            }
+            _ => Err(format!(
+                "string ({}) cannot be parsed as a number",
+                json_string_literal(s)
+            )),
+        },
+        other => Err(format!(
+            "{} ({}) cannot be parsed as a number",
+            type_name(other),
+            to_string_brief(other)
+        )),
     }
+}
+
+/// Render a string as a JSON string literal (with quotes and escapes).
+fn json_string_literal(s: &str) -> String {
+    let mut out = String::new();
+    crate::formatter::write_string(&mut out, s);
+    out
+}
+
+/// jq's string split semantics (used by `split(s)` and `s / sep`):
+/// splitting an empty string yields `[]`, and an empty separator splits into
+/// individual characters.
+fn split_string(s: &str, sep: &str) -> Vec<JsonValue> {
+    if s.is_empty() {
+        return vec![];
+    }
+    if sep.is_empty() {
+        return s
+            .chars()
+            .map(|c| JsonValue::String(c.to_string()))
+            .collect();
+    }
+    s.split(sep)
+        .map(|part| JsonValue::String(part.to_string()))
+        .collect()
 }
 
 fn explode(input: &JsonValue) -> Result<Vec<JsonValue>, String> {
     match input {
         JsonValue::String(s) => {
-            let chars: Vec<JsonValue> = s
+            // jq: explode returns the Unicode code points of the string.
+            let codepoints: Vec<JsonValue> = s
                 .chars()
-                .map(|c| JsonValue::String(c.to_string()))
+                .map(|c| JsonValue::Number((c as u32).to_string()))
                 .collect();
-            Ok(vec![JsonValue::Array(chars)])
+            Ok(vec![JsonValue::Array(codepoints)])
         }
-        _ => Err("expected string".to_string()),
+        _ => Err("explode input must be a string".to_string()),
     }
 }
 
 fn implode(input: &JsonValue) -> Result<Vec<JsonValue>, String> {
     match input {
         JsonValue::Array(a) => {
-            let s: String = a
-                .iter()
-                .filter_map(|v| match v {
-                    JsonValue::String(s) => Some(s.as_str()),
-                    _ => None,
-                })
-                .collect();
+            let mut s = String::new();
+            for v in a {
+                match v {
+                    JsonValue::Number(n) => {
+                        let cp = n.parse::<f64>().unwrap_or(-1.0);
+                        // jq replaces invalid code points with U+FFFD.
+                        let ch = if cp >= 0.0 {
+                            char::from_u32(cp as u32)
+                        } else {
+                            None
+                        };
+                        s.push(ch.unwrap_or('\u{FFFD}'));
+                    }
+                    other => {
+                        return Err(format!(
+                            "{} ({}) can't be imploded, unicode codepoint needs to be numeric",
+                            type_name(other),
+                            to_string_brief(other)
+                        ))
+                    }
+                }
+            }
             Ok(vec![JsonValue::String(s)])
         }
-        _ => Err("expected array".to_string()),
+        _ => Err("implode input must be an array".to_string()),
     }
 }
 

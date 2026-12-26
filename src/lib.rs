@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod cli;
+pub mod editor;
 pub mod error;
 pub mod filter;
 pub mod filter_eval;
