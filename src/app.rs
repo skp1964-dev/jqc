@@ -571,25 +571,47 @@ pub const FMT_HELP: &str = concat!(
     "files, or from standard input when no file is given.  Comment text is\n",
     "preserved and re-indented to match the surrounding structure.\n",
     "\n",
+    "Multiple files can be given (e.g. from a shell glob such as *.json).\n",
+    "With --in-place each file is rewritten in place; the original file is\n",
+    "backed up to <file>.jqc-backup before it is overwritten.\n",
+    "\n",
     "Options:\n",
+    "  -i, --in-place            rewrite each file in place (backup: <file>.jqc-backup)\n",
     "      --indent n            use n spaces per level (default: 2)\n",
     "  -h, --help                show this help\n",
+    "      --                     treat remaining arguments as file names\n",
     "\n",
     "Examples:\n",
     "  jqc-fmt settings.jsonc\n",
+    "  jqc-fmt *.jsonc                    # multiple files to stdout\n",
+    "  jqc-fmt --in-place *.jsonc         # reformat files in place\n",
+    "  jqc-fmt -i --indent 4 settings.json\n",
     "  echo '{\"a\":1}' | jqc-fmt\n",
 );
 
 pub fn run_fmt(args: &[String]) -> i32 {
     let mut files: Vec<String> = Vec::new();
     let mut indent = 2usize;
+    let mut in_place = false;
+    let mut end_of_options = false;
 
     let mut i = 1;
     while i < args.len() {
         let a = &args[i];
+        if end_of_options {
+            files.push(a.clone());
+            i += 1;
+            continue;
+        }
         if a == "-h" || a == "--help" || (a == "help" && files.is_empty()) {
             print!("{FMT_HELP}");
             return JQ_OK;
+        } else if a == "-i" || a == "--in-place" {
+            in_place = true;
+            i += 1;
+        } else if a == "--" {
+            end_of_options = true;
+            i += 1;
         } else if a == "--indent" {
             if i + 1 >= args.len() {
                 eprintln!("jqc-fmt: --indent requires a number");
@@ -613,28 +635,139 @@ pub fn run_fmt(args: &[String]) -> i32 {
     }
 
     if files.is_empty() {
+        if in_place {
+            eprintln!("jqc-fmt: --in-place requires at least one file");
+            return JQ_ERROR_SYSTEM;
+        }
         let input = read_all(std::io::stdin());
         return format_one(&input, indent);
     }
 
-    for (idx, file) in files.iter().enumerate() {
-        match std::fs::read_to_string(file) {
-            Ok(input) => {
-                if idx > 0 {
-                    println!();
-                }
-                let code = format_one(&input, indent);
-                if code != JQ_OK {
-                    return code;
+    if in_place {
+        // Process every file; report errors and continue with the rest.
+        let mut exit_code = JQ_OK;
+        for file in &files {
+            if let Err((code, msg)) = format_file_in_place(file, indent) {
+                eprintln!("{msg}");
+                if exit_code == JQ_OK {
+                    exit_code = code;
                 }
             }
+        }
+        return exit_code;
+    }
+
+    // Non-in-place: print each formatted file to stdout, separated by a blank line.
+    let mut exit_code = JQ_OK;
+    let mut wrote_any = false;
+    for file in &files {
+        match std::fs::read_to_string(file) {
+            Ok(input) => match format_jsonc_with_indent(&input, indent) {
+                Ok(out) => {
+                    if wrote_any {
+                        println!();
+                    }
+                    print!("{}", with_trailing_newline(out));
+                    wrote_any = true;
+                }
+                Err(e) => {
+                    eprintln!("jqc-fmt: error: {file}: {e}");
+                    if exit_code == JQ_OK {
+                        exit_code = JQ_ERROR_UNKNOWN;
+                    }
+                }
+            },
             Err(e) => {
                 eprintln!("jqc-fmt: cannot read '{file}': {e}");
-                return JQ_ERROR_SYSTEM;
+                if exit_code == JQ_OK {
+                    exit_code = JQ_ERROR_SYSTEM;
+                }
             }
         }
     }
-    JQ_OK
+    exit_code
+}
+
+/// Backup path for in-place formatting: `<file>.jqc-backup`.
+fn fmt_backup_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".jqc-backup");
+    std::path::PathBuf::from(os)
+}
+
+/// Ensure the formatted text ends with a newline (unless it is empty),
+/// matching the stdout output of `jqc-fmt`.
+fn with_trailing_newline(mut s: String) -> String {
+    if !s.is_empty() && !s.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// Format one file in place.
+///
+/// The original file is backed up to `<file>.jqc-backup` before being
+/// overwritten (an existing backup is preserved).  The write is atomic (temp
+/// file + rename) and preserves the file's permissions, so a failure never
+/// leaves a truncated or partially-written file behind.
+fn format_file_in_place(file: &str, indent: usize) -> Result<(), (i32, String)> {
+    let path = std::path::Path::new(file);
+    let input = std::fs::read_to_string(path)
+        .map_err(|e| (JQ_ERROR_SYSTEM, format!("jqc-fmt: cannot read '{file}': {e}")))?;
+
+    let formatted = format_jsonc_with_indent(&input, indent)
+        .map_err(|e| (JQ_ERROR_UNKNOWN, format!("jqc-fmt: error: {file}: {e}")))?;
+    let formatted = with_trailing_newline(formatted);
+
+    if formatted == input {
+        // Already formatted: do not rewrite the file or create a backup.
+        return Ok(());
+    }
+
+    let backup = fmt_backup_path(path);
+    if !backup.exists() {
+        std::fs::copy(path, &backup).map_err(|e| {
+            (
+                JQ_ERROR_SYSTEM,
+                format!(
+                    "jqc-fmt: cannot back up '{file}' to '{}': {e}",
+                    backup.display()
+                ),
+            )
+        })?;
+        eprintln!("jqc-fmt: backed up '{file}' to '{}'", backup.display());
+    }
+
+    write_file_atomic(path, &formatted)
+        .map_err(|e| (JQ_ERROR_SYSTEM, format!("jqc-fmt: {e}")))
+}
+
+/// Atomically replace `path` with `content`, preserving the original
+/// permissions.  Writes a temporary file in the same directory and renames it
+/// over the target.
+fn write_file_atomic(path: &std::path::Path, content: &str) -> Result<(), String> {
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(".jqc-tmp");
+    let tmp = std::path::PathBuf::from(tmp_os);
+
+    {
+        let mut f = std::fs::File::create(&tmp)
+            .map_err(|e| format!("cannot write '{}': {e}", tmp.display()))?;
+        if let Err(e) = f.write_all(content.as_bytes()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("cannot write '{}': {e}", tmp.display()));
+        }
+        let _ = f.sync_all();
+    }
+
+    if let Ok(meta) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot replace '{}': {e}", path.display())
+    })
 }
 
 fn format_one(input: &str, indent: usize) -> i32 {

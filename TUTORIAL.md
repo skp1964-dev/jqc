@@ -552,6 +552,51 @@ EOF
 jqc-fmt sample.jsonc
 ```
 
+Multiple files can be formatted at once (for example from a shell glob):
+
+```sh
+printf '{"x":1}' > one.json
+printf '{"y":2}' > two.json
+jqc-fmt one.json two.json
+```
+
+Reformat files in place with `-i` / `--in-place`.
+The original file is backed up to
+`<file>.jqc-backup` before it is overwritten:
+
+```sh
+printf '{"a":1,"b":[1,2]}' > inplace.json
+jqc-fmt --in-place inplace.json
+echo "--- inplace.json (formatted) ---"
+sed -n '1,20p' inplace.json
+echo "--- inplace.json.jqc-backup (original) ---"
+sed -n '1,20p' inplace.json.jqc-backup
+```
+
+Multiple files can be reformatted in place in one command:
+
+```sh
+printf '{"m":1}' > multi1.json
+printf '{"m":2}' > multi2.json
+jqc-fmt -i multi1.json multi2.json
+sed -n '1,20p' multi1.json
+sed -n '1,20p' multi2.json
+ls multi1.json.jqc-backup multi2.json.jqc-backup
+```
+
+An invalid file is left untouched (it is not modified and not backed up), while
+the other files are still processed:
+
+```sh
+printf '{"broken": ' > broken.json
+if jqc-fmt -i broken.json one.json 2> broken.err; then
+  echo "unexpected success"
+else
+  code=$?; echo "exit=$code message=$(cat broken.err)"
+fi
+echo "broken.json is still: $(cat broken.json)"
+```
+
 A failure (invalid JSONC) exits with code 5:
 
 ```sh

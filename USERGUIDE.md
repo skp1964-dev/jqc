@@ -466,15 +466,34 @@ jqc-fmt [options] [file...]
 - Preserves the **text** of every comment and re-indents it to match the surrounding
   structure.
 - Accepts trailing commas (canonical JSONC formatter behaviour).
-- When multiple files are given, their formatted outputs are separated by a blank line.
+- Accepts multiple files (as expanded by a shell glob such as `*.jsonc`); their
+  formatted outputs are separated by a blank line.
 - Prints a final newline if the formatted output does not end with one.
+- Errors are reported per file and do not stop processing of the remaining files;
+  the exit code is the first error code.
 
 Options:
 
 | Option | Description |
 |--------|-------------|
+| `-i`, `--in-place` | Rewrite each file in place instead of printing to stdout |
 | `--indent n` | Use `n` spaces per level (`0..=8`, default `2`) |
+| `--` | Treat remaining arguments as file names (for names starting with `-`) |
 | `-h`, `--help`, `help` | Show help |
+
+### In-place formatting
+
+With `-i` / `--in-place` each input file is rewritten in place:
+
+- Before a file is overwritten, the original is backed up to `<file>.jqc-backup`
+  (created once; an existing backup is **never** overwritten).
+- The write is atomic: the formatted text is written to a temporary file in the same
+  directory, the original permissions are copied, and the temporary file is renamed over
+  the target — a failure can never leave a truncated file behind.
+- Files that are already formatted are left untouched (no write, no backup).
+- If a file cannot be read or formatted, it is left untouched, the error is printed, and
+  the remaining files are still processed (exit code reflects the first error).
+- `--in-place` requires at least one file (it does not read from stdin).
 
 Examples:
 
@@ -492,9 +511,14 @@ printf '{"a":1}' | jqc-fmt --indent 4
 # {
 #     "a": 1
 # }
+
+jqc-fmt one.json two.json              # two files to stdout
+jqc-fmt -i *.jsonc                     # reformat every .jsonc in place
+jqc-fmt --in-place --indent 4 a.json b.json
 ```
 
-Exit codes: `0` success, `2` usage/IO error, `5` formatting error (e.g. invalid input).
+Exit codes: `0` success, `2` usage/IO error, `5` formatting error (e.g.
+invalid input).
 
 ---
 
@@ -771,7 +795,7 @@ mise run release       # test, commit the bump, tag v<version>, push (triggers C
 cargo test --offline
 ```
 
-The current suite has 309 tests: 93 library unit tests plus integration tests in
+The current suite has 324 tests: 93 library unit tests plus integration tests in
 `tests/`:
 
 | Suite | Covers |

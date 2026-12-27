@@ -111,6 +111,10 @@ description = "Run the XML format test suite"
 run = "cargo test --test flags_tests"
 description = "Run the CLI flags differential tests (vs jq)"
 
+[tasks.test-fmt]
+run = "cargo test --test fmt_tests"
+description = "Run the jqc-fmt formatter tests (multiple files, --in-place, backups)"
+
 [tasks.test-cli-options]
 run = "cargo test --test cli_options_tests"
 description = "Run the CLI options differential tests (-R, -S, -a, -e, -f, -C, -M, --tab, --indent, --args, --seq, $ARGS, vs jq)"

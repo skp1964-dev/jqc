@@ -17,7 +17,7 @@ jq reference binary: `/usr/bin/jq` (1.8.1). jaq reference binary: `jaq/` at proj
 - JSON output for pure JSON inputs: byte-identical to `jq` ✅ (verified)
 - Error messages / exit codes: identical except `jq:`→`jqc:` prefix ✅ (verified)
 - Build: zero warnings ✅
-- Tests: 309 tests (93 lib unit + 216 integration), all passing ✅
+- Tests: 324 tests (93 lib unit + 231 integration), all passing ✅
 - Multi-personality binaries by `argv[0]`: `jqc`, `jqc-fmt`, `jqc-lsp` ✅
 
 ## Prioritized Requirements
@@ -93,13 +93,25 @@ A single executable whose behaviour is selected by its invocation name (`argv[0]
 packaging/install creates symlinks or wrappers for the alternate names.
 
 - `jqc` — drop-in `jq`-compatible processor (identity filter `.` supported) ✅
-- `jqc-fmt` — JSON/JSONC formatter, **comment-preserving** ✅
+- `jqc-fmt` — JSON/JSONC formatter, **comment-preserving**; accepts multiple files (shell globs) and `-i`/`--in-place` with automatic `<file>.jqc-backup` backups, atomic writes and permission preservation ✅
 - `jqc-lsp` — minimal JSON/JSONC language server over stdio ✅
 
 The formatter (`jqc-fmt`, and `jqc-lsp`'s `textDocument/formatting`) preserves the
 **text** of every comment and re-indents it to match the surrounding structure.
 Unlike the strict `jqc` parser (which mirrors `jq` and rejects trailing commas),
 the formatter accepts a trailing comma — the canonical JSONC formatter behaviour.
+
+Formatter CLI (`jqc-fmt [options] [file...]`):
+- Multiple files are accepted (e.g. shell-expanded globs); formatted outputs to stdout
+  are separated by a blank line.
+- `-i` / `--in-place`: rewrite each file in place. Before overwriting, the original is
+  backed up once to `<file>.jqc-backup` (an existing backup is preserved). The write is
+  atomic (temp file in the same directory + rename) and preserves file permissions.
+  Already-formatted files are not rewritten and get no backup. Invalid/unreadable files
+  are left untouched, errors are reported, and the remaining files are still processed
+  (exit code = first error). `--in-place` requires at least one file.
+- `--indent n` (0..=8, default 2), `--` (end of options), `-h`/`--help`/`help`.
+- Covered by `tests/fmt_tests.rs` (15 tests).
 
 ## Documented Divergences from `jaq` (formats only — not JSON)
 
@@ -128,7 +140,7 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 
 ## Current State of Code
 
-**309 tests (93 lib unit + 216 integration), all passing; zero build warnings.**
+**324 tests (93 lib unit + 231 integration), all passing; zero build warnings.**
 
 | File | Role |
 |------|------|
@@ -153,6 +165,7 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 | `tests/flags_tests.rs` | `-r`/`-j`/`--raw-output0`/`-s`/`--stream`/`--arg*` differential tests vs `jq` |
 | `tests/cli_options_tests.rs` | `-R`/`-S`/`-a`/`-e`/`-f`/`--tab`/`--indent`/`--args`/`--jsonargs`/`$ARGS`/`-C`/`-M`/`--seq`/clusters + unicode escape differential tests vs `jq` (15 tests) |
 | `tests/lsp_tests.rs` | end-to-end `jqc-lsp` tests (spawns bin as `jqc-lsp`, speaks LSP over stdio) |
+| `tests/fmt_tests.rs` | `jqc-fmt` formatter tests: stdin/stdout, multiple files, `-i`/`--in-place`, `.jqc-backup` backups, invalid-file handling, permissions |
 | `tests/help_tests.rs` | online help tests: `-h`/`--help`/`help` for `jqc`, `jqc-fmt`, `jqc-lsp` and all editor subcommands, all help topics |
 | `tests/editor_install_tests.rs` | end-to-end `install-editor` / `uninstall-editor` / `editor-status` CLI tests (temp config dirs, all personalities, real `hx --health` check) |
 | `tests/filter_tests.rs` | jq filter language differential tests vs `jq` (59 tests) |
@@ -202,7 +215,7 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
    - **mise tasks** (`mise.toml`):
      - Packaging: `package` (both), `package-crate` (`cargo package --offline --allow-dirty` → `target/package/jqc-<version>.crate`), `package-deb` (`cargo deb --offline` → `target/debian/jqc_<version>-1_amd64.deb`), `package-dpkg` (`dpkg-buildpackage -us -uc -b` → split `jqc`, `jqc-fmt`, `jqc-lsp` packages)
      - Versioning/release: `version` (print version), `bump` (patch|minor|major|X.Y.Z → updates `Cargo.toml`, `Cargo.lock`, `debian/changelog`, `README.md`, `AGENTS.md`), `tag` (annotated `v<version>` tag), `release` (tests → optional bump+commit → tag → push → `gh run list` when `gh` is available)
-     - Granular tests: `test-unit`, `test-integration`, `test-json`, `test-jsonc`, `test-jsonc-cli`, `test-trailing`, `test-yaml`, `test-toml`, `test-cbor`, `test-xml`, `test-flags`, `test-cli-options`, `test-filter`, `test-lsp`, `test-differential`, `test-corpus`, `test-editor-install`, `test-editors`, `test-tutorial`; `fetch-corpus` downloads the web corpus
+     - Granular tests: `test-unit`, `test-integration`, `test-json`, `test-jsonc`, `test-jsonc-cli`, `test-trailing`, `test-yaml`, `test-toml`, `test-cbor`, `test-xml`, `test-flags`, `test-fmt`, `test-cli-options`, `test-filter`, `test-lsp`, `test-differential`, `test-corpus`, `test-editor-install`, `test-editors`, `test-tutorial`; `fetch-corpus` downloads the web corpus
      - Local install: `install-local` → `scripts/install-local.sh` (installs `jqc` + `jqc-fmt`/`jqc-lsp` symlinks into `~/.local/bin`)
      - Git helpers: `status`, `diff`, `log`, `commit`, `push`, `tags`
    - **Scripts** (`scripts/`): `version.sh`, `bump-version.sh`, `tag-release.sh`, `release.sh`, `install-local.sh`, `fetch-corpus.sh`, `test-editors.sh`, `test-tutorial.sh` (used by the mise tasks, can also be run directly)
@@ -246,7 +259,7 @@ These are intentional or inherent to the chosen reference crates, not JSON regre
 - `TUTORIAL.md` — hands-on tutorial; every shell block is executed by `scripts/test-tutorial.sh` (mise task `test-tutorial`)
 - `Cargo.toml` — package `jqc` v0.2.0
 - `src/main.rs`, `src/app.rs`, `src/cli.rs`, `src/parser.rs`, `src/formatter.rs`, `src/jsonc.rs`, `src/jsonc_fmt.rs`, `src/lsp.rs`, `src/error.rs`, `src/format.rs`, `src/lib.rs`
-- `tests/differential.rs`, `tests/trailing_tests.rs`, `tests/jsonc_cli_tests.rs`, `tests/flags_tests.rs`, `tests/lsp_tests.rs`, `tests/corpus_tests.rs`, `tests/editor_install_tests.rs`, `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs`
+- `tests/differential.rs`, `tests/trailing_tests.rs`, `tests/jsonc_cli_tests.rs`, `tests/flags_tests.rs`, `tests/lsp_tests.rs`, `tests/fmt_tests.rs`, `tests/corpus_tests.rs`, `tests/editor_install_tests.rs`, `tests/{json,jsonc,yaml,toml,cbor,xml}_tests.rs`
 - `tests/corpus/` — web corpus of real JSON/JSONC/JSON5 documents (`README.md` documents provenance and licenses)
 - `editors/README.md` — setup instructions for Helix, Zed and VS Code
 - `editors/helix/languages.toml` — Helix language server + formatter config

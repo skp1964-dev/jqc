@@ -65,7 +65,7 @@ echo '{"t":"a","c":["hi"]}' | cargo run --quiet -- --to xml .
 - Error messages / exit codes: identical except `jq:`/`jqc:` prefix.
 - XML/CBOR/TOML/YAML vs `jaq`: match where the reference crates agree.
 
-Run `cargo test` (309 tests: 93 unit tests + 216 integration tests; the integration
+Run `cargo test` (324 tests: 93 unit tests + 231 integration tests; the integration
 suites that compare against `jq`/`jaq` are skipped when those reference binaries are absent).
 
 ### Web corpus regression suite
